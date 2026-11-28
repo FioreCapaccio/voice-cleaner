@@ -311,10 +311,9 @@ private:
     juce::File optWork, optRefFolder, optSavedFolder;
     bool optSaved = false;
 
-    // Audio Cleaner: il motore di pulizia installato sul computer (plug-in VST3), acceso/spento e impostazioni nostre
-    juce::Label reviveHeader { {}, juce::String::fromUTF8 ("AUDIO CLEANER  -  rumore e riverbero, per primo sul microfono") }, reviveInfo;
+    // dxRevive Pro (Accentize), il plug-in installato sul computer: acceso/spento e la sua finestra
+    juce::Label reviveHeader { {}, juce::String::fromUTF8 ("DXREVIVE PRO  -  rumore e riverbero, per primo sul microfono") }, reviveInfo;
     juce::TextButton reviveButton, reviveSettingsButton { "Impostazioni" };
-    void openCleanerSettings();
     juce::File reviveFile; // il plug-in trovato sul disco (vuoto se non installato)
     bool reviveLoading = false;
     bool cleanerDefaultsSet = false; // taglio massimo già impostato una volta (settings.xml)

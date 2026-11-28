@@ -5,7 +5,7 @@ Un solo progetto, un solo codice per macOS e Windows.
 
 | Cartella | Cosa c'è |
 |---|---|
-| `Source/` | L'app: ingresso microfono → Audio Cleaner → equalizzatore a 5 bande (si regola trascinando i punti del grafico) → compressore → altri plug-in VST3 → loudness/limiter → uscita virtuale, registrazione, ascolto |
+| `Source/` | L'app: ingresso microfono → dxRevive Pro → equalizzatore a 5 bande (si regola trascinando i punti del grafico) → compressore → altri plug-in VST3 → loudness/limiter → uscita virtuale, registrazione, ascolto |
 | `Source/matchmic/` | Motore **Match Mic** (C++ nativo, nessun Python) |
 | `third_party/rnnoise/` | RNNoise (BSD-3), la pulizia dal rumore di Match Mic |
 | `tools/matchmic_test.cpp` | Prova del motore da riga di comando (`selfcheck`, `run`) |
@@ -37,14 +37,14 @@ build/matchmic_test_artefacts/Release/matchmic_test selfcheck   # su Windows: .e
 - **Windows**: Visual Studio 2022 (carico "Sviluppo desktop con C++"). Stessi comandi da "x64 Native Tools Prompt".
   La build Windows si fa su GitHub Actions (`.github/workflows/build.yml`) ad ogni push; non ancora provata su un PC Windows.
 
-## Audio Cleaner
+## dxRevive Pro
 
-Rumore e riverbero, subito dopo l'ingresso: **ingresso → Audio Cleaner → equalizzatore → compressore** (poi eventuali altri
+Rumore e riverbero, subito dopo l'ingresso: **ingresso → dxRevive Pro → equalizzatore → compressore** (poi eventuali altri
 plug-in, volume d'uscita e loudness), nello stesso ordine in cui le sezioni compaiono nella finestra. Pulsante ON/OFF e
-pannello **Impostazioni** dell'app: algoritmo, quantità, ingresso e uscita. Al primo avvio: algoritmo più forte e quantità
+pulsante **Impostazioni** che apre la finestra originale del plug-in con tutti i suoi comandi. Al primo avvio: algoritmo più forte e quantità
 al 100%. Vale anche per Match Mic.
 
-Il motore è dxRevive Pro di Accentize, da installare e attivare a parte (VST3, licenza Accentize): non è incluso
+dxRevive Pro di Accentize va installato e attivato a parte (VST3, licenza Accentize): non è incluso
 nell'app, che lo cerca nella cartella VST3 standard. Senza, la sezione resta spenta.
 
 ## Uscita verso le altre app

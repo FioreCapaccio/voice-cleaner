@@ -327,7 +327,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
 
     FloatVectorOperations::copy (R, L, n);
 
-    // Ordine del segnale: ingresso, Audio Cleaner, equalizzatore, compressore, altri plug-in, uscita e loudness
+    // Ordine del segnale: ingresso, dxRevive Pro, equalizzatore, compressore, altri plug-in, uscita e loudness
     if (! bypass.load())
     {
         {

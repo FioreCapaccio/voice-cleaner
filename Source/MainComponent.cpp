@@ -5,7 +5,7 @@
 
 static File findReviveFile();
 
-// Valori iniziali di Audio Cleaner: taglio massimo di rumore e riverbero (algoritmo più forte, quantità al 100%).
+// Valori iniziali di dxRevive Pro: taglio massimo di rumore e riverbero (algoritmo più forte, quantità al 100%).
 static void applyCleanerDefaults (AudioPluginInstance& p)
 {
     for (auto* q : p.getParameters())
@@ -938,7 +938,7 @@ public:
         };
         addAndMakeVisible (power);
 
-        const int first = owner.reviveSlot() == 0 ? 1 : 0; // Audio Cleaner, primo e nascosto
+        const int first = owner.reviveSlot() == 0 ? 1 : 0; // dxRevive Pro, primo e nascosto
         name.setText (String (idx + 1 - first) + "   " + slot->description.name, dontSendNotification);
         name.setFont (ui (15.0f, Font::bold));
         name.setInterceptsMouseClicks (false, false);
@@ -1341,7 +1341,7 @@ MainComponent::MainComponent()
     eqButton.setColour (TextButton::buttonOnColourId, Palette::accent);
     eqButton.setColour (TextButton::textColourOnId, Palette::background);
     eqButton.setToggleState (engine.isEqEnabled(), dontSendNotification);
-    eqButton.setTooltip (String::fromUTF8 ("Equalizzatore a cinque bande per il timbro della voce, dopo Audio Cleaner e prima del compressore. "
+    eqButton.setTooltip (String::fromUTF8 ("Equalizzatore a cinque bande per il timbro della voce, dopo dxRevive Pro e prima del compressore. "
                                            "Spento lascia la voce com'è. Il pulsante BYPASS lo esclude."));
     eqButton.onClick = [this] { engine.setEqEnabled (eqButton.getToggleState()); saveSession(); };
     addAndMakeVisible (eqButton);
@@ -1385,7 +1385,7 @@ MainComponent::MainComponent()
     eqGraph.onEditEnd = [this] { updateEqLabels(); saveSession(); };
     updateEqLabels();
 
-    //== Audio Cleaner: acceso/spento e impostazioni =======================================
+    //== dxRevive Pro: acceso/spento e impostazioni =======================================
     reviveHeader.setFont (ui (12.0f, Font::bold));
     reviveHeader.setColour (Label::textColourId, Palette::muted);
     addAndMakeVisible (reviveHeader);
@@ -1394,9 +1394,9 @@ MainComponent::MainComponent()
     addAndMakeVisible (reviveInfo);
     reviveButton.setColour (TextButton::buttonOnColourId, Palette::accent);
     reviveButton.setColour (TextButton::textColourOnId, Palette::background);
-    reviveButton.setTooltip (String::fromUTF8 ("Accende o spegne Audio Cleaner (rumore e riverbero). Lavora per primo sul microfono."));
-    reviveSettingsButton.setTooltip (String::fromUTF8 ("Algoritmo, quantità e volumi di Audio Cleaner."));
-    reviveSettingsButton.onClick = [this] { openCleanerSettings(); };
+    reviveButton.setTooltip (String::fromUTF8 ("Accende o spegne dxRevive Pro (rumore e riverbero). Lavora per primo sul microfono."));
+    reviveSettingsButton.setTooltip (String::fromUTF8 ("Apre la finestra di dxRevive Pro con tutti i suoi comandi."));
+    reviveSettingsButton.onClick = [this] { openEditor (reviveSlot()); };
     addAndMakeVisible (reviveSettingsButton);
     reviveButton.onClick = [this] { setReviveOn (! reviveButton.getToggleState()); };
     addAndMakeVisible (reviveButton);
@@ -1631,7 +1631,7 @@ void MainComponent::setSectionOn (int section, bool on)
                     any = any || (i != reviveSlot() && engine.getSlot (i)->enabled.load());
                 if (! any)
                     for (int i = 0; i < engine.getNumSlots(); ++i)
-                        if (i != reviveSlot()) // Audio Cleaner ha il suo acceso/spento
+                        if (i != reviveSlot()) // dxRevive Pro ha il suo acceso/spento
                             engine.getSlot (i)->enabled = true;
                 refreshChain();
             }
@@ -1657,7 +1657,7 @@ void MainComponent::updatePowerButtons()
     }
 }
 
-// Una sezione "accesa" agisce sulla voce: equalizzatore, Audio Cleaner, compressore, loudness automatico, plug-in attivi.
+// Una sezione "accesa" agisce sulla voce: equalizzatore, dxRevive Pro, compressore, loudness automatico, plug-in attivi.
 bool MainComponent::sectionOn (int section) const
 {
     switch (section)
@@ -1686,7 +1686,7 @@ void MainComponent::paint (Graphics& g)
     g.drawText (String::fromUTF8 ("© 2026 Fioravante Capaccio"), getLocalBounds().removeFromBottom (20), Justification::centred);
 
     static const char* const titles[numSections] { "INGRESSO, USCITA E MONITOR", "LIVELLI DI PICCO E LOUDNESS",
-                                                   "EQUALIZZATORE E FORMA D'ONDA", "AUDIO CLEANER", "PRESET DI BASE E COMPRESSORE",
+                                                   "EQUALIZZATORE E FORMA D'ONDA", "DXREVIVE PRO", "PRESET DI BASE E COMPRESSORE",
                                                    "FILE OTTIMIZZATI", "CATENA PLUG-IN" };
     for (int i = 0; i < numSections; ++i)
     {
@@ -1792,7 +1792,7 @@ void MainComponent::resized()
     }
     r.removeFromTop (10);
 
-    // Sezioni: ingresso, livelli e loudness (da tenere d'occhio), poi la catena nell'ordine del segnale: Audio Cleaner, equalizzatore, compressore
+    // Sezioni: ingresso, livelli e loudness (da tenere d'occhio), poi la catena nell'ordine del segnale: dxRevive Pro, equalizzatore, compressore
     // Livelli + loudness
     {
         // un solo riquadro: livelli di picco a sinistra, loudness a destra
@@ -1836,7 +1836,7 @@ void MainComponent::resized()
     }
     r.removeFromTop (10);
 
-    // Audio Cleaner: acceso/spento e impostazioni
+    // dxRevive Pro: acceso/spento e impostazioni
     reviveArea = section (secRevive, 62);
     {
         auto o = reviveArea.reduced (16, 8);
@@ -2103,7 +2103,7 @@ void MainComponent::refreshChain()
 {
     rows.clear();
     for (int i = 0; i < engine.getNumSlots(); ++i)
-        if (i != reviveSlot()) // Audio Cleaner ha la sua sezione
+        if (i != reviveSlot()) // dxRevive Pro ha la sua sezione
             chainContent.addAndMakeVisible (rows.add (new SlotRow (*this, i)));
     layoutChain();
 
@@ -2345,7 +2345,10 @@ void MainComponent::openEditor (int slotIndex)
         MessageManager::callAsync ([safe, w]
         {
             if (safe != nullptr)
+            {
                 safe->windows.removeObject (w);
+                safe->saveSession(); // le regolazioni fatte nella finestra del plug-in
+            }
         });
     }));
 }
@@ -2554,9 +2557,9 @@ void MainComponent::restoreFrom (const File& file)
     });
 }
 
-//== Audio Cleaner (dxRevive Pro di Accentize, installato a parte) ================================================================
+//== dxRevive Pro (Accentize, installato a parte) ================================================================
 
-// Il motore di Audio Cleaner: il plug-in VST3 dove lo installa Accentize (cartelle VST3 standard di Mac e Windows).
+// Il motore di dxRevive Pro: il plug-in VST3 dove lo installa Accentize (cartelle VST3 standard di Mac e Windows).
 static File findReviveFile()
 {
     VST3PluginFormat vst3;
@@ -2599,7 +2602,7 @@ void MainComponent::setReviveOn (bool on)
         vst3.findAllTypesForFile (found, reviveFile.getFullPathName());
     if (found.isEmpty())
     {
-        setStatus (String::fromUTF8 ("Audio Cleaner non è disponibile su questo computer."), Palette::danger);
+        setStatus (String::fromUTF8 ("dxRevive Pro non è disponibile su questo computer."), Palette::danger);
         updateReviveUi();
         return;
     }
@@ -2612,7 +2615,7 @@ void MainComponent::setReviveOn (bool on)
             return;
         safe->reviveLoading = false;
         if (error.isNotEmpty())
-            safe->setStatus ("Audio Cleaner: " + error, Palette::danger);
+            safe->setStatus ("dxRevive Pro: " + error, Palette::danger);
         else
         {
             for (int i = safe->engine.getNumSlots() - 1; i > 0; --i) // dall'ultimo posto al primo
@@ -2634,7 +2637,7 @@ void MainComponent::updateReviveUi()
 
     String info;
     if (reviveLoading)
-        info = String::fromUTF8 ("Avvio di Audio Cleaner…");
+        info = String::fromUTF8 ("Avvio di dxRevive Pro…");
     else if (idx >= 0 && on)
         info = "Acceso, per primo sul microfono. Latenza " + String (engine.getSlot (idx)->plugin->getLatencySamples() * 1000.0 / jmax (1.0, engine.getSampleRate()), 1)
                + " ms.";
@@ -2643,126 +2646,11 @@ void MainComponent::updateReviveUi()
     else if (reviveFile.exists())
         info = "Spento.";
     else
-        info = String::fromUTF8 ("Non disponibile su questo computer: manca il motore di pulizia.");
+        info = String::fromUTF8 ("Non installato su questo computer: serve dxRevive Pro di Accentize (VST3).");
     reviveInfo.setText (info, dontSendNotification);
     reviveInfo.setColour (Label::textColourId, on ? Palette::accent : Palette::muted);
 }
 
-// Impostazioni di Audio Cleaner con controlli nostri: i parametri che il plug-in mette a disposizione di chi lo ospita.
-class CleanerSettings : public Component
-{
-public:
-    CleanerSettings (AudioPluginInstance& p, std::function<void()> changed) : onChanged (std::move (changed))
-    {
-        for (auto* q : p.getParameters())
-        {
-            const auto n = q->getName (64);
-            if (n == "Algorithm")        algo = q;
-            else if (n == "Mix")         mix = q;
-            else if (n == "Input Gain")  inGain = q;
-            else if (n == "Output Gain") outGain = q;
-        }
-
-        title.setText (String::fromUTF8 ("AUDIO CLEANER  -  impostazioni"), dontSendNotification);
-        title.setFont (ui (12.0f, Font::bold));
-        title.setColour (Label::textColourId, Palette::muted);
-        addAndMakeVisible (title);
-
-        caption (algoCap, "ALGORITMO");
-        if (algo != nullptr)
-        {
-            // nomi nostri, nell'ordine degli algoritmi del motore (il primo è il più forte)
-            static const char* const names[] { "Neurale", "Neurale 2", "Neurale 3", "Carattere", "Naturale 2", "Naturale", "Solo EQ" };
-            static const char* const hints[] { "pulizia più forte", "forte", "forte, più morbida", "conserva il carattere della voce",
-                                               "naturale", "il più naturale", "solo timbro" };
-            const int steps = jmax (2, algo->getNumSteps());
-            for (int i = 0; i < 7; ++i)
-                algorithm.addItem (String (names[i]) + String::fromUTF8 ("  –  ") + String::fromUTF8 (hints[i]), i + 1);
-            algorithm.setSelectedId (roundToInt (algo->getValue() * (float) (steps - 1)) + 1, dontSendNotification);
-            algorithm.onChange = [this, steps]
-            {
-                algo->setValueNotifyingHost ((float) (algorithm.getSelectedId() - 1) / (float) (steps - 1));
-                onChanged();
-            };
-        }
-        algorithm.setEnabled (algo != nullptr);
-        addAndMakeVisible (algorithm);
-
-        auto db = [] (const String& t) { const float v = t.getFloatValue(); return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; };
-        knob (mixKnob, mixCap, String::fromUTF8 ("QUANTITÀ"), mix, [] (const String& t) { return String (roundToInt (t.getFloatValue())) + " %"; });
-        knob (inKnob, inCap, "INGRESSO", inGain, db);
-        knob (outKnob, outCap, "USCITA", outGain, db);
-    }
-
-    void resized() override
-    {
-        auto r = getLocalBounds().reduced (14, 10);
-        title.setBounds (r.removeFromTop (18));
-        r.removeFromTop (6);
-        auto row = r.removeFromTop (26);
-        algoCap.setBounds (row.removeFromLeft (90));
-        algorithm.setBounds (row);
-        r.removeFromTop (10);
-        const int w = r.getWidth() / 3;
-        for (auto [k, cap] : { std::pair<Slider*, Label*> { &mixKnob, &mixCap }, { &inKnob, &inCap }, { &outKnob, &outCap } })
-        {
-            auto cell = r.removeFromLeft (w);
-            cap->setBounds (cell.removeFromTop (16));
-            k->setBounds (cell);
-        }
-    }
-
-private:
-    void caption (Label& l, const String& text)
-    {
-        l.setText (text, dontSendNotification);
-        l.setFont (ui (11.0f, Font::bold));
-        l.setColour (Label::textColourId, Palette::muted);
-        l.setJustificationType (Justification::centredLeft);
-        addAndMakeVisible (l);
-    }
-
-    void knob (Slider& s, Label& cap, const String& name, AudioProcessorParameter* q, std::function<String (const String&)> format)
-    {
-        caption (cap, name);
-        cap.setJustificationType (Justification::centred);
-        s.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
-        s.setRotaryParameters (MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, true);
-        s.setTextBoxStyle (Slider::TextBoxBelow, true, 80, 20);
-        s.setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
-        s.setColour (Slider::textBoxTextColourId, Palette::text);
-        s.setRange (0.0, 1.0, 0.0);
-        s.setEnabled (q != nullptr);
-        if (q != nullptr)
-        {
-            s.textFromValueFunction = [q, format] (double v) { return format (q->getText ((float) v, 32)); };
-            s.setDoubleClickReturnValue (true, q->getDefaultValue());
-            s.setValue (q->getValue(), dontSendNotification);
-            s.onDragStart = [q] { q->beginChangeGesture(); };
-            s.onValueChange = [q, &s] { q->setValueNotifyingHost ((float) s.getValue()); };
-            s.onDragEnd = [this, q] { q->endChangeGesture(); onChanged(); };
-        }
-        s.updateText();
-        addAndMakeVisible (s);
-    }
-
-    std::function<void()> onChanged;
-    AudioProcessorParameter *algo = nullptr, *mix = nullptr, *inGain = nullptr, *outGain = nullptr;
-    Label title, algoCap, mixCap, inCap, outCap;
-    ComboBox algorithm;
-    Slider mixKnob, inKnob, outKnob;
-};
-
-void MainComponent::openCleanerSettings()
-{
-    const int idx = reviveSlot();
-    if (idx < 0)
-        return;
-    auto panel = std::make_unique<CleanerSettings> (*engine.getSlot (idx)->plugin,
-                                                    [safe = WeakReference<MainComponent> (this)] { if (safe != nullptr) safe->saveSession(); });
-    panel->setSize (480, 200);
-    CallOutBox::launchAsynchronously (std::move (panel), reviveSettingsButton.getScreenBounds(), nullptr);
-}
 
 //==============================================================================
 void EqGraph::update()

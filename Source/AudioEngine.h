@@ -154,10 +154,10 @@ public:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         juce::PluginDescription description;
         std::atomic<bool> enabled { true };
-        bool cleaner = false; // Audio Cleaner: lavora subito dopo l'ingresso, prima di equalizzatore e compressore
+        bool cleaner = false; // dxRevive Pro: lavora subito dopo l'ingresso, prima di equalizzatore e compressore
     };
 
-    /** Il motore di Audio Cleaner (dxRevive Pro di Accentize, installato a parte). */
+    /** dxRevive Pro di Accentize, installato a parte. */
     static bool isCleaner (const juce::PluginDescription& d)
     {
         return d.name.containsIgnoreCase ("dxRevive Pro") || d.fileOrIdentifier.containsIgnoreCase ("dxRevivePro");
@@ -215,7 +215,7 @@ public:
 
     std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };
 
-    //== Equalizzatore a cinque bande (dopo Audio Cleaner) =====================
+    //== Equalizzatore a cinque bande (dopo dxRevive Pro) =====================
     /** Bande 0..4: vedi Equalizer::info (bassi, corpo, presenza, sibilanti, aria). */
     void setEqEnabled (bool on) { eq.enabled = on; }
     bool isEqEnabled() const { return eq.enabled.load(); }
@@ -227,7 +227,7 @@ public:
     void resetEqFreqs() { for (int b = 0; b < Equalizer::numBands; ++b) eq.setFreqHz (b, (float) Equalizer::info (b).defaultHz); }
     const Equalizer& getEq() const { return eq; }
 
-    /** Gli ultimi n campioni (n <= 8192) che entrano nell'equalizzatore, dopo Audio Cleaner: per il grafico. */
+    /** Gli ultimi n campioni (n <= 8192) che entrano nell'equalizzatore, dopo dxRevive Pro: per il grafico. */
     void readEqInput (float* dest, int n) const
     {
         const int end = eqTapPos.load();

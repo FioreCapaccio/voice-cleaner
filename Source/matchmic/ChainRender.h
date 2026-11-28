@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 #include "../AudioEngine.h"
 
-/** Fa passare un file (non il microfono) dalla catena di Voice Cleaner: plug-in attivi (Audio Cleaner compreso), equalizzatore a tre bande, compressore,
+/** Fa passare un file (non il microfono) dalla catena di Voice Cleaner: plug-in attivi (dxRevive Pro compreso), equalizzatore a tre bande, compressore,
     volume d'uscita, standard di loudness. Lavora su copie nuove dei plug-in, con lo stato della catena di quel
     momento, così non disturba l'audio dal vivo.
 
@@ -20,7 +20,7 @@ public:
     /** La catena cambia davvero il suono? (Se no, conviene saltarla e restare in mono.) */
     bool changesSound() const;
 
-    /** Riassunto per l'utente, es. "Audio Cleaner, equalizzatore, loudness ACX". */
+    /** Riassunto per l'utente, es. "dxRevive Pro, equalizzatore, loudness ACX". */
     juce::String describe() const { return summary; }
 
     /** Qualsiasi thread. Restituisce mono a 48 kHz, più lungo dell'ingresso se i plug-in hanno una coda (riverbero).

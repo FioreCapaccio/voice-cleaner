@@ -83,7 +83,7 @@ void ChainRender::create (AudioEngine& engine, std::function<void (std::unique_p
                         instance->setStateInformation (block.getData(), (int) block.getSize());
 
                     const bool cleaner = AudioEngine::isCleaner (desc);
-                    self->render->stages.push_back ({ std::move (instance), cleaner ? juce::String ("Audio Cleaner") : desc.name, cleaner });
+                    self->render->stages.push_back ({ std::move (instance), desc.name, cleaner });
                     self->next (index + 1);
                 });
         }
@@ -189,7 +189,7 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
         juce::FloatVectorOperations::copy (R, L, total);
     };
 
-    // Stesso ordine dell'app dal vivo: Audio Cleaner, equalizzatore, compressore, altri plug-in
+    // Stesso ordine dell'app dal vivo: dxRevive Pro, equalizzatore, compressore, altri plug-in
     for (auto& s : stages)
         if (s.cleaner && ! runStage (s))
             return {};
