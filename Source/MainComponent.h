@@ -83,6 +83,40 @@ private:
 };
 
 //==============================================================================
+/** Grafico dell'equalizzatore: zone colorate delle tre bande (quanto alzano o abbassano), curva totale, voce che entra
+    a barre grigie e voce che esce come linea verde. 20 Hz - 20 kHz. */
+class EqGraph : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit EqGraph (AudioEngine& e) : engine (e) {}
+    void update(); // dal timer dell'interfaccia: nuovo spettro
+    void paint (juce::Graphics&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+    std::function<void()> onEdit, onEditEnd; // mentre si trascina un punto / a punto lasciato
+    static juce::Colour bandColour (int band);
+
+private:
+    int bandAt (juce::Point<float>) const;
+    juce::Point<float> nodePosition (int band) const;
+    float xOf (double hz) const;
+    double hzAt (float x) const;
+    float yOf (double db) const;
+    double dbAt (float y) const;
+    int hover = -1, drag = -1;
+    static constexpr int order = 11, size = 1 << order;
+    AudioEngine& engine;
+    juce::dsp::FFT fft { order };
+    std::vector<float> fftData = std::vector<float> (2 * size, 0.0f), power = std::vector<float> (size / 2 + 1, 0.0f);
+    bool signal = false;
+};
+
+//==============================================================================
 class PluginWindow : public juce::DocumentWindow
 {
 public:
@@ -248,11 +282,12 @@ private:
 
     // Equalizzatore a tre bande (dopo la catena plug-in): una manopola graduata per banda
     juce::TextButton eqButton { "EQUALIZZATORE" };
-    KnobSlider eqLow, eqMid, eqHigh;
-    juce::Label eqLowCap, eqMidCap, eqHighCap;
+    juce::Label eqHint, eqBandLabels[Equalizer::numBands];
+    void updateEqLabels();
 
     // Forma d'onda della registrazione (in corso, appena fatta, o di un file aperto)
     WaveformView waveView;
+    EqGraph eqGraph { engine };
     juce::Label waveTitle { {}, "FORMA D'ONDA  -  registrazione" }, waveInfo;
     juce::TextButton waveFitButton { "Ingrandisci" }, waveOpenButton { "Apri file..." };
     FilePeaks filePeaks;

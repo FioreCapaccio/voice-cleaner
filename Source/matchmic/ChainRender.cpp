@@ -16,9 +16,13 @@ void ChainRender::create (AudioEngine& engine, std::function<void (std::unique_p
     const auto state = engine.createStateXml();
 
     result->bypassed = engine.bypass.load();
-    result->eqOn = engine.isEqEnabled() && (engine.getEqGainDb (0) != 0.0f || engine.getEqGainDb (1) != 0.0f || engine.getEqGainDb (2) != 0.0f);
-    for (int b = 0; b < 3; ++b)
+    result->eqOn = false;
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
         result->eqGainDb[b] = engine.getEqGainDb (b);
+        result->eqFreqHz[b] = engine.getEqFreqHz (b);
+        result->eqOn = result->eqOn || (engine.isEqEnabled() && result->eqGainDb[b] != 0.0f);
+    }
     result->compOn = engine.isCompEnabled();
     result->compThreshold = engine.getCompThresholdDb();
     result->compRatio = engine.getCompRatio();
@@ -193,10 +197,13 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
 
     if (eqOn && ! bypassed)
     {
-        ThreeBandEq eq;
-        eq.prepare (MatchMic::sampleRate);
-        for (int b = 0; b < 3; ++b)
+        Equalizer eq;
+        for (int b = 0; b < Equalizer::numBands; ++b)
+        {
             eq.setGainDb (b, eqGainDb[b]);
+            eq.setFreqHz (b, eqFreqHz[b]);
+        }
+        eq.prepare (MatchMic::sampleRate);
         for (int start = 0; start < total; start += blockSize)
             eq.process (L + start, R + start, std::min (blockSize, total - start));
     }

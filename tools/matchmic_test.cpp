@@ -4,6 +4,7 @@
 #include <JuceHeader.h>
 #include "../Source/matchmic/MatchMicEngine.h"
 #include "../Source/Compressor.h"
+#include "../Source/Equalizer.h"
 #include <cstdio>
 
 static int fail (const char* what)
@@ -106,6 +107,38 @@ static int selfCheck()
         off.process (a.data(), b.data(), (int) a.size());
         if (a[4799] != 0.5f)
             return fail ("il compressore spento altera il segnale");
+    }
+
+    {
+        // equalizzatore: banda 3 (presenza) a +6 dB su un seno alla sua frequenza, poi spostata lontano
+        auto gainAt = [] (float bandHz, float toneHz)
+        {
+            Equalizer eq;
+            eq.setGainDb (2, 6.0f);
+            eq.setFreqHz (2, bandHz);
+            eq.prepare (MatchMic::sampleRate);
+            std::vector<float> l (48000), r;
+            for (size_t i = 0; i < l.size(); ++i)
+                l[i] = 0.1f * std::sin (juce::MathConstants<float>::twoPi * toneHz * (float) i / (float) MatchMic::sampleRate);
+            r = l;
+            const auto before = l;
+            eq.process (l.data(), r.data(), (int) l.size());
+            float pb = 0.0f, pa = 0.0f;
+            for (size_t i = l.size() / 2; i < l.size(); ++i)
+            {
+                pb = std::max (pb, std::abs (before[i]));
+                pa = std::max (pa, std::abs (l[i]));
+            }
+            return 20.0 * std::log10 (pa / pb);
+        };
+        const double onBand = gainAt (2000.0f, 2000.0f), moved = gainAt (500.0f, 4000.0f);
+        Equalizer shape;
+        shape.setGainDb (2, 6.0f);
+        shape.prepare (MatchMic::sampleRate);
+        std::printf ("equalizzatore +6 dB a 2 kHz: %.2f dB sul tono, %.2f dB col punto a 500 Hz e tono a 4 kHz; grafico %.2f dB\n",
+                     onBand, moved, shape.responseDb (2000.0));
+        if (std::abs (onBand - 6.0) > 0.2 || std::abs (moved) > 1.0 || std::abs (shape.responseDb (2000.0) - 6.0) > 0.05)
+            return fail ("l'equalizzatore non agisce dove e quanto previsto");
     }
 
     std::printf ("OK\n");

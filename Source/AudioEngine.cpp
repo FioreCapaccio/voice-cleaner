@@ -335,6 +335,10 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
             if (sl.isLocked())
                 processChain (n, true);
         }
+        int pos = eqTapPos.load();
+        for (int i = 0; i < n; ++i)
+            eqTap[(size_t) (pos++ & (eqTapSize - 1))] = L[i];
+        eqTapPos.store (pos & 0x3fffffff);
         eq.process (L, R, n);
         comp.process (L, R, n);
         {
@@ -466,9 +470,11 @@ std::unique_ptr<XmlElement> AudioEngine::createStateXml() const
     xml->setAttribute ("bypass", bypass.load());
     xml->setAttribute ("inputChannel", inputChannel.load());
     xml->setAttribute ("eq", eq.enabled.load());
-    xml->setAttribute ("eqLow", (double) eq.getGainDb (0));
-    xml->setAttribute ("eqMid", (double) eq.getGainDb (1));
-    xml->setAttribute ("eqHigh", (double) eq.getGainDb (2));
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        xml->setAttribute ("eqGain" + String (b + 1), (double) eq.getGainDb (b));
+        xml->setAttribute ("eqFreq" + String (b + 1), (double) eq.getFreqHz (b));
+    }
     xml->setAttribute ("comp", comp.enabled.load());
     xml->setAttribute ("compThreshold", (double) comp.thresholdDb.load());
     xml->setAttribute ("compRatio", (double) comp.ratio.load());
@@ -504,9 +510,14 @@ void AudioEngine::restoreState (const XmlElement& xml, std::function<void()> don
     bypass = xml.getBoolAttribute ("bypass", false);
     inputChannel = xml.getIntAttribute ("inputChannel", 0);
     autoLevel = xml.getBoolAttribute ("autoLevel", true);
-    setEqGainDb (0, (float) xml.getDoubleAttribute ("eqLow", 0.0));
-    setEqGainDb (1, (float) xml.getDoubleAttribute ("eqMid", 0.0));
-    setEqGainDb (2, (float) xml.getDoubleAttribute ("eqHigh", 0.0));
+    // sessioni vecchie a tre bande: bassi, medi, alti -> bande 1, 3 e 5
+    const char* const oldNames[Equalizer::numBands] { "eqLow", "", "eqMid", "", "eqHigh" };
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        const double old = *oldNames[b] != 0 ? xml.getDoubleAttribute (oldNames[b], 0.0) : 0.0;
+        setEqGainDb (b, (float) xml.getDoubleAttribute ("eqGain" + String (b + 1), old));
+        setEqFreqHz (b, (float) xml.getDoubleAttribute ("eqFreq" + String (b + 1), Equalizer::info (b).defaultHz));
+    }
     setEqEnabled (xml.getBoolAttribute ("eq", true));
     setCompEnabled (xml.getBoolAttribute ("comp", false));
     setCompThresholdDb ((float) xml.getDoubleAttribute ("compThreshold", -20.0));

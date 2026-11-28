@@ -72,7 +72,7 @@ target_link_libraries(VoiceCleaner
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
 
-target_sources(VoiceCleaner PRIVATE Source/ThreeBandEq.h Source/WaveformPeaks.h Source/RecordingPlayer.h)
+target_sources(VoiceCleaner PRIVATE Source/Equalizer.h Source/WaveformPeaks.h Source/RecordingPlayer.h)
 
 # Prova da riga di comando del motore Match Mic (stesso codice dell'app)
 juce_add_console_app(matchmic_test PRODUCT_NAME "matchmic_test")

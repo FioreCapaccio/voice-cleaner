@@ -3,8 +3,9 @@
 #include <JuceHeader.h>
 #include "Loudness.h"
 #include "WaveformPeaks.h"
-#include "ThreeBandEq.h"
+#include "Equalizer.h"
 #include "Compressor.h"
+#include <array>
 
 //==============================================================================
 /** Scrive il segnale pulito su un file WAV a 24 bit, fuori dal thread audio. */
@@ -214,12 +215,25 @@ public:
 
     std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f };
 
-    //== Equalizzatore a tre bande (dopo la catena plug-in) ====================
-    /** Bande: 0 = bassi (shelf 150 Hz), 1 = medi (campana 2 kHz), 2 = alti (shelf 7 kHz). */
+    //== Equalizzatore a cinque bande (dopo Audio Cleaner) =====================
+    /** Bande 0..4: vedi Equalizer::info (bassi, corpo, presenza, sibilanti, aria). */
     void setEqEnabled (bool on) { eq.enabled = on; }
     bool isEqEnabled() const { return eq.enabled.load(); }
     void setEqGainDb (int band, float db) { eq.setGainDb (band, db); }
     float getEqGainDb (int band) const { return eq.getGainDb (band); }
+    void setEqFreqHz (int band, float hz) { eq.setFreqHz (band, hz); }
+    float getEqFreqHz (int band) const { return eq.getFreqHz (band); }
+    /** Rimette le frequenze di partenza (preset). */
+    void resetEqFreqs() { for (int b = 0; b < Equalizer::numBands; ++b) eq.setFreqHz (b, (float) Equalizer::info (b).defaultHz); }
+    const Equalizer& getEq() const { return eq; }
+
+    /** Gli ultimi n campioni (n <= 8192) che entrano nell'equalizzatore, dopo Audio Cleaner: per il grafico. */
+    void readEqInput (float* dest, int n) const
+    {
+        const int end = eqTapPos.load();
+        for (int i = 0; i < n; ++i)
+            dest[i] = eqTap[(size_t) ((end - n + i) & (eqTapSize - 1))];
+    }
 
     //== Compressore (dopo l'equalizzatore) ====================================
     void setCompEnabled (bool on) { comp.enabled = on; }
@@ -276,8 +290,11 @@ private:
     MonitorOutput monitor;
     Recorder recorder;
     PeakCapture peaks;
-    ThreeBandEq eq;
+    Equalizer eq;
     Compressor comp;
+    static constexpr int eqTapSize = 8192;
+    std::array<float, eqTapSize> eqTap {};
+    std::atomic<int> eqTapPos { 0 };
 
     juce::SpinLock chainLock;
     std::vector<std::unique_ptr<Slot>> slots;

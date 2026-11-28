@@ -635,8 +635,9 @@ void MainComponent::applyFactoryPreset (int index)
     const auto& p = all[(size_t) index];
 
     engine.setEqEnabled (true);
-    for (int b = 0; b < 3; ++b)
-        engine.setEqGainDb (b, p.eq[b]);
+    engine.resetEqFreqs();
+    for (int b = 0; b < Equalizer::numBands; ++b)
+        engine.setEqGainDb (b, b % 2 == 0 ? p.eq[b / 2] : 0.0f); // il preset regola bassi, presenza e aria
     engine.setCompEnabled (p.compressor);
     engine.setCompThresholdDb (p.threshold);
     engine.setCompRatio (p.ratio);
@@ -1261,6 +1262,8 @@ MainComponent::MainComponent()
     //== Forma d'onda ===========================================================
     waveView.setSource (&engine.getRecordingPeaks());
     addAndMakeVisible (waveView);
+    eqGraph.setTooltip (String::fromUTF8 ("Zone colorate: quanto alza o abbassa ogni banda. Linea bianca: equalizzatore totale. Barre grigie: voce che entra; linea verde: voce che esce."));
+    addAndMakeVisible (eqGraph);
 
     waveTitle.setFont (ui (12.0f, Font::bold));
     waveTitle.setColour (Label::textColourId, Palette::muted);
@@ -1332,38 +1335,31 @@ MainComponent::MainComponent()
     updateWaveInfo();
     updateTransport();
 
-    //== Equalizzatore a tre bande ==============================================
+    //== Equalizzatore a cinque bande, regolato dal grafico ======================
     eqButton.setClickingTogglesState (true);
     eqButton.setColour (TextButton::buttonOnColourId, Palette::accent);
     eqButton.setColour (TextButton::textColourOnId, Palette::background);
     eqButton.setToggleState (engine.isEqEnabled(), dontSendNotification);
-    eqButton.setTooltip (String::fromUTF8 ("Equalizzatore a tre bande per il timbro finale della voce, dopo i plug-in e prima del livello d'uscita. "
+    eqButton.setTooltip (String::fromUTF8 ("Equalizzatore a cinque bande per il timbro della voce, dopo Audio Cleaner e prima del compressore. "
                                            "Spento lascia la voce com'è. Il pulsante BYPASS lo esclude."));
     eqButton.onClick = [this] { engine.setEqEnabled (eqButton.getToggleState()); saveSession(); };
     addAndMakeVisible (eqButton);
 
-    auto setupEq = [this, setupKnob] (KnobSlider& k, Label& cap, int band, const String& name, const String& tip)
+    eqHint.setText (String::fromUTF8 ("Trascina i punti nel grafico: su e giù il volume, a destra e sinistra la frequenza. "
+                                      "Doppio clic: torna a 0 dB."), dontSendNotification);
+    eqHint.setFont (ui (12.0f));
+    eqHint.setColour (Label::textColourId, Palette::muted);
+    eqHint.setJustificationType (Justification::topLeft);
+    addAndMakeVisible (eqHint);
+    for (int b = 0; b < Equalizer::numBands; ++b)
     {
-        setupKnob (k, -12.0, 12.0, 6.0, 3.0, false);
-        k.setRange (-12.0, 12.0, 0.5);
-        k.setValue ((double) engine.getEqGainDb (band), dontSendNotification);
-        k.updateText();
-        k.setTooltip (tip + " Doppio clic per 0 dB.");
-        k.onValueChange = [this, band, &k] { engine.setEqGainDb (band, (float) k.getValue()); };
-        k.onDragEnd = [this] { saveSession(); };
-
-        cap.setText (name, dontSendNotification);
-        cap.setFont (ui (12.0f, Font::bold));
-        cap.setColour (Label::textColourId, Palette::text);
-        cap.setJustificationType (Justification::centred);
-        addAndMakeVisible (cap);
-    };
-    setupEq (eqLow, eqLowCap, 0, String::fromUTF8 ("BASSI  150 Hz"),
-             String::fromUTF8 ("Shelf sui bassi: dà calore (+) o toglie rimbombo e pop (-)."));
-    setupEq (eqMid, eqMidCap, 1, String::fromUTF8 ("MEDI  2 kHz"),
-             String::fromUTF8 ("Campana sui medi: più presenza e intelligibilità (+) o meno durezza e nasalità (-)."));
-    setupEq (eqHigh, eqHighCap, 2, String::fromUTF8 ("ALTI  7 kHz"),
-             String::fromUTF8 ("Shelf sugli alti: più aria e brillantezza (+) o meno sibilanti e fruscio (-)."));
+        eqBandLabels[b].setFont (ui (12.0f, Font::bold));
+        eqBandLabels[b].setColour (Label::textColourId, EqGraph::bandColour (b));
+        addAndMakeVisible (eqBandLabels[b]);
+    }
+    eqGraph.onEdit = [this] { updateEqLabels(); };
+    eqGraph.onEditEnd = [this] { updateEqLabels(); saveSession(); };
+    updateEqLabels();
 
     //== Audio Cleaner: acceso/spento e impostazioni =======================================
     reviveHeader.setFont (ui (12.0f, Font::bold));
@@ -1556,7 +1552,7 @@ int MainComponent::naturalHeight() const
     return 20 + 40 + 10
          + h (secDevices, 262) + 10
          + h (secLevels, 164) + 10
-         + h (secEq, 232) + 10
+         + h (secEq, 442) + 10
          + h (secRevive, 62) + 10
          + h (secDynamics, 200) + 10
          + h (secOptimized, 62) + 10
@@ -1768,7 +1764,50 @@ void MainComponent::resized()
     }
     r.removeFromTop (10);
 
-    // Sezioni nell'ordine del segnale: ingresso, Audio Cleaner, equalizzatore, compressore, livelli e loudness d'uscita
+    // Sezioni: ingresso, livelli e loudness (da tenere d'occhio), poi la catena nell'ordine del segnale: Audio Cleaner, equalizzatore, compressore
+    // Livelli + loudness
+    {
+        // un solo riquadro: livelli di picco a sinistra, loudness a destra
+        auto row = section (secLevels, 164);
+        metersArea = row.removeFromLeft (320);
+        loudArea = row;
+
+        auto m = metersArea.reduced (16, 12);
+        meterHeader.setBounds (m.removeFromTop (16));
+        m.removeFromTop (10);
+        auto a = m.removeFromTop (22);
+        inMeterLabel.setBounds (a.removeFromLeft (40));
+        inMeter.setBounds (a.reduced (0, 3));
+        m.removeFromTop (6);
+        auto b = m.removeFromTop (22);
+        outMeterLabel.setBounds (b.removeFromLeft (40));
+        outMeter.setBounds (b.reduced (0, 3));
+        m.removeFromTop (12);
+        meterHint.setBounds (m);
+
+        auto l = loudArea.reduced (16, 12);
+        loudHeader.setBounds (l.removeFromTop (16).withTrimmedRight (26)); // in alto a destra c'è il pulsante della sezione
+        l.removeFromTop (6);
+        auto row1 = l.removeFromTop (28);
+        resetLoudButton.setBounds (row1.removeFromRight (120));
+        row1.removeFromRight (8);
+        autoButton.setBounds (row1.removeFromRight (110));
+        row1.removeFromRight (8);
+        stdCombo.setBounds (row1);
+        l.removeFromTop (6);
+        stdInfo.setBounds (l.removeFromTop (34));
+        l.removeFromTop (6);
+
+        const int cw = l.getWidth() / 5;
+        for (auto* ro : { &momRead, &shortRead, &intRead, &peakRead, &gainRead })
+        {
+            auto c = l.removeFromLeft (cw);
+            ro->caption.setBounds (c.removeFromTop (14));
+            ro->value.setBounds (c);
+        }
+    }
+    r.removeFromTop (10);
+
     // Audio Cleaner: acceso/spento e impostazioni
     reviveArea = section (secRevive, 62);
     {
@@ -1783,24 +1822,21 @@ void MainComponent::resized()
     r.removeFromTop (10);
 
     // Equalizzatore a tre bande (a sinistra) e forma d'onda con comandi di ascolto (a destra)
-    restoreArea = section (secEq, 232);
+    restoreArea = section (secEq, 442);
     {
         auto d = restoreArea.reduced (16, 12);
         const int gap = 16;
+        eqGraph.setBounds (d.removeFromBottom (200));
+        d.removeFromBottom (10);
 
         auto eqCol = d.removeFromLeft (390);
         d.removeFromLeft (gap);
         eqButton.setBounds (eqCol.removeFromTop (28).removeFromLeft (150));
         eqCol.removeFromTop (6);
-        const int kw = eqCol.getWidth() / 3;
-        for (auto [cap, knob] : { std::pair<Label*, KnobSlider*> { &eqLowCap, &eqLow },
-                                  std::pair<Label*, KnobSlider*> { &eqMidCap, &eqMid },
-                                  std::pair<Label*, KnobSlider*> { &eqHighCap, &eqHigh } })
-        {
-            auto cell = eqCol.removeFromLeft (kw);
-            cap->setBounds (cell.removeFromTop (18));
-            knob->setBounds (cell);
-        }
+        eqHint.setBounds (eqCol.removeFromTop (34));
+        eqCol.removeFromTop (4);
+        for (auto& l : eqBandLabels)
+            l.setBounds (eqCol.removeFromTop (20));
 
         auto head = d.removeFromTop (28);
         head.removeFromRight (22); // posto del pulsante della sezione
@@ -1854,49 +1890,6 @@ void MainComponent::resized()
             auto cell = d.removeFromLeft (kw);
             cap->setBounds (cell.removeFromTop (18));
             knob->setBounds (cell);
-        }
-    }
-    r.removeFromTop (10);
-
-    // Livelli + loudness
-    {
-        // un solo riquadro: livelli di picco a sinistra, loudness a destra
-        auto row = section (secLevels, 164);
-        metersArea = row.removeFromLeft (320);
-        loudArea = row;
-
-        auto m = metersArea.reduced (16, 12);
-        meterHeader.setBounds (m.removeFromTop (16));
-        m.removeFromTop (10);
-        auto a = m.removeFromTop (22);
-        inMeterLabel.setBounds (a.removeFromLeft (40));
-        inMeter.setBounds (a.reduced (0, 3));
-        m.removeFromTop (6);
-        auto b = m.removeFromTop (22);
-        outMeterLabel.setBounds (b.removeFromLeft (40));
-        outMeter.setBounds (b.reduced (0, 3));
-        m.removeFromTop (12);
-        meterHint.setBounds (m);
-
-        auto l = loudArea.reduced (16, 12);
-        loudHeader.setBounds (l.removeFromTop (16).withTrimmedRight (26)); // in alto a destra c'è il pulsante della sezione
-        l.removeFromTop (6);
-        auto row1 = l.removeFromTop (28);
-        resetLoudButton.setBounds (row1.removeFromRight (120));
-        row1.removeFromRight (8);
-        autoButton.setBounds (row1.removeFromRight (110));
-        row1.removeFromRight (8);
-        stdCombo.setBounds (row1);
-        l.removeFromTop (6);
-        stdInfo.setBounds (l.removeFromTop (34));
-        l.removeFromTop (6);
-
-        const int cw = l.getWidth() / 5;
-        for (auto* ro : { &momRead, &shortRead, &intRead, &peakRead, &gainRead })
-        {
-            auto c = l.removeFromLeft (cw);
-            ro->caption.setBounds (c.removeFromTop (14));
-            ro->value.setBounds (c);
         }
     }
     r.removeFromTop (10);
@@ -2038,11 +2031,8 @@ void MainComponent::refreshDevices()
 void MainComponent::syncDynamicsUi()
 {
     eqButton.setToggleState (engine.isEqEnabled(), dontSendNotification);
-    eqLow.setValue ((double) engine.getEqGainDb (0), dontSendNotification);
-    eqMid.setValue ((double) engine.getEqGainDb (1), dontSendNotification);
-    eqHigh.setValue ((double) engine.getEqGainDb (2), dontSendNotification);
-    for (auto* k : { &eqLow, &eqMid, &eqHigh })
-        k->updateText();
+    updateEqLabels();
+    eqGraph.repaint();
 
     compButton.setToggleState (engine.isCompEnabled(), dontSendNotification);
     compThr.setValue ((double) engine.getCompThresholdDb(), dontSendNotification);
@@ -2152,6 +2142,9 @@ void MainComponent::updateLoudnessReadouts()
 void MainComponent::timerCallback()
 {
     updateTransport();
+
+    if (eqGraph.isShowing())
+        eqGraph.update();
 
     int on = 0; // ridisegna le barre ridotte quando una sezione si accende o si spegne (preset, sessione, Match Mic)
     for (int i = 0; i < numSections; ++i)
@@ -2645,15 +2638,13 @@ public:
         caption (algoCap, "ALGORITMO");
         if (algo != nullptr)
         {
-            static const char* const hints[] { "pulizia più forte", "forte", "forte, più morbida", "conserva il carattere",
+            // nomi nostri, nell'ordine degli algoritmi del motore (il primo è il più forte)
+            static const char* const names[] { "Neurale", "Neurale 2", "Neurale 3", "Carattere", "Naturale 2", "Naturale", "Solo EQ" };
+            static const char* const hints[] { "pulizia più forte", "forte", "forte, più morbida", "conserva il carattere della voce",
                                                "naturale", "il più naturale", "solo timbro" };
             const int steps = jmax (2, algo->getNumSteps());
             for (int i = 0; i < 7; ++i)
-            {
-                const auto t = algo->getText ((float) i / (float) (steps - 1), 64);
-                const auto name = t.containsChar (':') ? t.fromFirstOccurrenceOf (":", false, false).trim() : t;
-                algorithm.addItem (name + String::fromUTF8 ("  –  ") + String::fromUTF8 (hints[i]), i + 1);
-            }
+                algorithm.addItem (String (names[i]) + String::fromUTF8 ("  –  ") + String::fromUTF8 (hints[i]), i + 1);
             algorithm.setSelectedId (roundToInt (algo->getValue() * (float) (steps - 1)) + 1, dontSendNotification);
             algorithm.onChange = [this, steps]
             {
@@ -2738,4 +2729,247 @@ void MainComponent::openCleanerSettings()
                                                     [safe = WeakReference<MainComponent> (this)] { if (safe != nullptr) safe->saveSession(); });
     panel->setSize (480, 200);
     CallOutBox::launchAsynchronously (std::move (panel), reviveSettingsButton.getScreenBounds(), nullptr);
+}
+
+//==============================================================================
+void EqGraph::update()
+{
+    engine.readEqInput (fftData.data(), size);
+    float peak = 0.0f;
+    for (int i = 0; i < size; ++i)
+    {
+        peak = jmax (peak, std::abs (fftData[(size_t) i]));
+        fftData[(size_t) i] *= 0.5f - 0.5f * std::cos (MathConstants<float>::twoPi * (float) i / (float) size); // Hann
+    }
+    std::fill (fftData.begin() + size, fftData.end(), 0.0f);
+    fft.performFrequencyOnlyForwardTransform (fftData.data());
+    for (size_t k = 0; k < power.size(); ++k)
+        power[k] = 0.75f * power[k] + 0.25f * fftData[k] * fftData[k]; // un po' di memoria, per non sfarfallare
+    signal = peak > 1.0e-5f;
+    repaint();
+}
+
+Colour EqGraph::bandColour (int band)
+{
+    static const Colour colours[Equalizer::numBands] { Colour (70, 130, 220), Colour (47, 190, 160), Colour (225, 170, 60),
+                                                      Colour (220, 90, 110), Colour (165, 115, 225) };
+    return colours[jlimit (0, Equalizer::numBands - 1, band)];
+}
+
+float EqGraph::xOf (double hz) const
+{
+    return (float) getWidth() * (float) jlimit (0.0, 1.0, std::log (hz / 20.0) / std::log (1000.0));
+}
+double EqGraph::hzAt (float x) const { return 20.0 * std::pow (1000.0, (double) (x / (float) jmax (1, getWidth()))); }
+float EqGraph::yOf (double db) const { return (float) getHeight() * 0.5f - (float) (db / 15.0) * (float) getHeight() * 0.45f; } // ±15 dB
+double EqGraph::dbAt (float y) const { return ((float) getHeight() * 0.5f - y) / ((float) getHeight() * 0.45f) * 15.0; }
+
+Point<float> EqGraph::nodePosition (int band) const
+{
+    return { xOf (engine.getEqFreqHz (band)), yOf (engine.getEqGainDb (band)) };
+}
+
+int EqGraph::bandAt (Point<float> p) const
+{
+    int best = -1;
+    float bestDistance = 16.0f; // raggio in cui si "prende" un punto
+    for (int b = 0; b < Equalizer::numBands; ++b)
+        if (const float d = nodePosition (b).getDistanceFrom (p); d < bestDistance)
+        {
+            best = b;
+            bestDistance = d;
+        }
+    return best;
+}
+
+void EqGraph::mouseMove (const MouseEvent& e)
+{
+    const int b = bandAt (e.position);
+    if (b != hover)
+    {
+        hover = b;
+        setMouseCursor (b >= 0 ? MouseCursor::DraggingHandCursor : MouseCursor::NormalCursor);
+        repaint();
+    }
+}
+
+void EqGraph::mouseDown (const MouseEvent& e) { drag = bandAt (e.position); }
+
+void EqGraph::mouseDrag (const MouseEvent& e)
+{
+    if (drag < 0)
+        return;
+    const float db = (float) std::round (jlimit (-12.0, 12.0, dbAt (e.position.y)) * 2.0) * 0.5f; // a mezzi dB
+    engine.setEqGainDb (drag, db);
+    engine.setEqFreqHz (drag, (float) hzAt (jlimit (0.0f, (float) getWidth(), e.position.x)));
+    hover = drag;
+    if (onEdit)
+        onEdit();
+    repaint();
+}
+
+void EqGraph::mouseUp (const MouseEvent&)
+{
+    if (drag >= 0 && onEditEnd)
+        onEditEnd();
+    drag = -1;
+}
+
+void EqGraph::mouseDoubleClick (const MouseEvent& e)
+{
+    if (const int b = bandAt (e.position); b >= 0)
+    {
+        engine.setEqGainDb (b, 0.0f);
+        if (onEditEnd)
+            onEditEnd();
+        repaint();
+    }
+}
+
+void EqGraph::paint (Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat();
+    g.setColour (Colour (16, 18, 22));
+    g.fillRoundedRectangle (r, 4.0f);
+
+    const float mid = yOf (0.0);
+    const auto ySpec = [&r] (float db) { return r.getBottom() - r.getHeight() * jlimit (0.0f, 1.0f, (db + 90.0f) / 90.0f); }; // -90..0 dB
+    const auto& eq = engine.getEq();
+    const bool on = engine.isEqEnabled();
+    const int columns = jmax (2, (int) r.getWidth() / 2);
+
+    // griglia
+    g.setColour (Palette::line);
+    for (double hz : { 100.0, 1000.0, 10000.0 })
+        g.drawVerticalLine (roundToInt (xOf (hz)), r.getY(), r.getBottom());
+    g.drawHorizontalLine (roundToInt (mid), r.getX(), r.getRight());
+    g.setColour (Palette::line.withAlpha (0.45f));
+    for (double db : { -12.0, -6.0, 6.0, 12.0 })
+        g.drawHorizontalLine (roundToInt (yOf (db)), r.getX(), r.getRight());
+
+    // campo d'azione di ogni banda, dal fondo come in AudioClean Pro: alto dove la banda agisce di più
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        const double f0 = engine.getEqFreqHz (b);
+        Path area;
+        area.startNewSubPath (r.getX(), r.getBottom());
+        for (int i = 0; i <= columns; ++i)
+        {
+            const float x = r.getWidth() * (float) i / (float) columns;
+            const float w = (float) jlimit (0.0, 1.0, eq.bandResponseDb (b, f0, 12.0, hzAt (x)) / 12.0);
+            area.lineTo (x, r.getBottom() - r.getHeight() * 0.85f * w);
+        }
+        area.lineTo (r.getRight(), r.getBottom());
+        area.closeSubPath();
+        g.setColour (bandColour (b).withAlpha (on ? (b == hover ? 0.28f : 0.16f) : 0.06f));
+        g.fillPath (area);
+    }
+
+    // quanto ogni banda alza o abbassa, dalla linea dello 0
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        if (std::abs (engine.getEqGainDb (b)) < 0.05f)
+            continue;
+        Path zone;
+        zone.startNewSubPath (r.getX(), mid);
+        for (int i = 0; i <= columns; ++i)
+        {
+            const float x = r.getWidth() * (float) i / (float) columns;
+            zone.lineTo (x, yOf (eq.responseDb (hzAt (x), b)));
+        }
+        zone.lineTo (r.getRight(), mid);
+        zone.closeSubPath();
+        g.setColour (bandColour (b).withAlpha (on ? 0.4f : 0.12f));
+        g.fillPath (zone);
+    }
+
+    // voce: entra a barre grigie, esce come linea verde (entrata + equalizzatore)
+    if (signal)
+    {
+        constexpr int bands = 96;
+        const double sr = jmax (1.0, engine.getSampleRate());
+        const float norm = 20.0f * std::log10 ((float) size / 4.0f); // seno a fondo scala = 0 dB
+        const float bw = r.getWidth() / bands;
+        Path out;
+        for (int i = 0; i < bands; ++i)
+        {
+            const auto edge = [] (int j) { return 20.0 * std::pow (1000.0, (double) j / bands); };
+            const size_t k0 = jmin ((size_t) (edge (i) * size / sr), power.size() - 1);
+            const size_t k1 = jlimit (k0 + 1, power.size(), (size_t) std::ceil (edge (i + 1) * size / sr));
+            float p = 0.0f;
+            for (size_t k = k0; k < k1; ++k)
+                p += power[k];
+            const float dIn = 10.0f * std::log10 (jmax (p / (float) (k1 - k0), 1.0e-12f)) - norm;
+            const float x = bw * ((float) i + 0.5f);
+            const float dOut = dIn + (on ? (float) eq.responseDb (std::sqrt (edge (i) * edge (i + 1))) : 0.0f);
+            g.setColour (Colour::fromRGBA (150, 160, 180, 55));
+            g.fillRect (Rectangle<float>::leftTopRightBottom (x - bw * 0.5f, ySpec (dIn), x + bw * 0.5f, r.getBottom()));
+            if (i == 0)
+                out.startNewSubPath (x, ySpec (dOut));
+            else
+                out.lineTo (x, ySpec (dOut));
+        }
+        g.setColour (Palette::accent.withAlpha (0.9f));
+        g.strokePath (out, PathStrokeType (1.6f));
+    }
+
+    // curva totale dell'equalizzatore
+    Path curve;
+    for (int i = 0; i <= columns; ++i)
+    {
+        const float x = r.getWidth() * (float) i / (float) columns;
+        const float y = yOf (on ? eq.responseDb (hzAt (x)) : 0.0);
+        if (i == 0)
+            curve.startNewSubPath (x, y);
+        else
+            curve.lineTo (x, y);
+    }
+    g.setColour (Palette::text.withAlpha (on ? 0.85f : 0.3f));
+    g.strokePath (curve, PathStrokeType (1.6f));
+
+    // scritte delle frequenze e dei dB
+    g.setFont (ui (10.0f));
+    g.setColour (Palette::muted);
+    for (double hz : { 100.0, 1000.0, 10000.0 })
+        g.drawText (hz >= 1000.0 ? String ((int) (hz / 1000.0)) + "k" : String ((int) hz),
+                    Rectangle<float> (40.0f, 12.0f).withCentre ({ xOf (hz), r.getY() + 8.0f }).toNearestInt(), Justification::centred);
+    g.drawText ("+12 dB", Rectangle<float> (4.0f, yOf (12.0) - 6.0f, 50.0f, 12.0f).toNearestInt(), Justification::centredLeft);
+    g.drawText ("-12 dB", Rectangle<float> (4.0f, yOf (-12.0) - 6.0f, 50.0f, 12.0f).toNearestInt(), Justification::centredLeft);
+
+    // punti da trascinare, numerati; vicino a quello sotto il mouse nome, frequenza e volume
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        const auto p = nodePosition (b);
+        const float radius = b == hover || b == drag ? 9.0f : 7.5f;
+        g.setColour (bandColour (b).withAlpha (on ? 1.0f : 0.45f));
+        g.fillEllipse (Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (p));
+        g.setColour (Colour (16, 18, 22));
+        g.setFont (ui (10.0f, Font::bold));
+        g.drawText (String (b + 1), Rectangle<float> (radius * 2.0f, radius * 2.0f).withCentre (p).toNearestInt(), Justification::centred);
+    }
+    if (const int b = drag >= 0 ? drag : hover; b >= 0)
+    {
+        const auto p = nodePosition (b);
+        const float hz = engine.getEqFreqHz (b), db = engine.getEqGainDb (b);
+        const String text = String (Equalizer::info (b).name) + "  " + (hz >= 1000.0f ? String (hz / 1000.0f, 1) + " kHz" : String (roundToInt (hz)) + " Hz")
+                            + "  " + (db > 0.0f ? "+" : "") + String (db, 1) + " dB";
+        auto box = Rectangle<float> (170.0f, 18.0f).withCentre ({ p.x, p.y + (p.y > r.getCentreY() ? -22.0f : 22.0f) });
+        box = box.constrainedWithin (r.reduced (2.0f));
+        g.setColour (Colour (16, 18, 22).withAlpha (0.85f));
+        g.fillRoundedRectangle (box, 4.0f);
+        g.setColour (bandColour (b));
+        g.setFont (ui (11.0f, Font::bold));
+        g.drawText (text, box.toNearestInt(), Justification::centred);
+    }
+}
+
+void MainComponent::updateEqLabels()
+{
+    for (int b = 0; b < Equalizer::numBands; ++b)
+    {
+        const float hz = engine.getEqFreqHz (b), db = engine.getEqGainDb (b);
+        eqBandLabels[b].setText (String (b + 1) + "  " + Equalizer::info (b).name + "   "
+                                 + (hz >= 1000.0f ? String (hz / 1000.0f, 1) + " kHz" : String (roundToInt (hz)) + " Hz") + "   "
+                                 + (db > 0.0f ? "+" : "") + String (db, 1) + " dB", dontSendNotification);
+    }
 }

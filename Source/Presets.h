@@ -13,7 +13,7 @@ struct FactoryPreset
 {
     const char* name;
     const char* use;      // a cosa serve, mostrato sotto il menu
-    float eq[3];          // bassi 150 Hz, medi 2 kHz, alti 7 kHz, in dB
+    float eq[3];          // bassi 150 Hz, presenza 2 kHz, aria 7 kHz, in dB (bande 1, 3 e 5 dell'equalizzatore)
     bool compressor;
     float threshold;      // dB
     float ratio;          // x:1

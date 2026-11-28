@@ -5,7 +5,7 @@ Un solo progetto, un solo codice per macOS e Windows.
 
 | Cartella | Cosa c'è |
 |---|---|
-| `Source/` | L'app: ingresso microfono → Audio Cleaner → equalizzatore → compressore → altri plug-in VST3 → loudness/limiter → uscita virtuale, registrazione, ascolto |
+| `Source/` | L'app: ingresso microfono → Audio Cleaner → equalizzatore a 5 bande (si regola trascinando i punti del grafico) → compressore → altri plug-in VST3 → loudness/limiter → uscita virtuale, registrazione, ascolto |
 | `Source/matchmic/` | Motore **Match Mic** (C++ nativo, nessun Python) |
 | `third_party/rnnoise/` | RNNoise (BSD-3), la pulizia dal rumore di Match Mic |
 | `tools/matchmic_test.cpp` | Prova del motore da riga di comando (`selfcheck`, `run`) |

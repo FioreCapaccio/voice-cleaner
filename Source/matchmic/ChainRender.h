@@ -42,7 +42,7 @@ private:
     std::vector<Stage> stages;     // solo i plug-in attivi
     bool bypassed = false;
     bool eqOn = false;
-    float eqGainDb[3] {};
+    float eqGainDb[Equalizer::numBands] {}, eqFreqHz[Equalizer::numBands] {};
     bool compOn = false;
     float compThreshold = -20.0f, compRatio = 2.0f, compMakeup = 0.0f;
     float outputGain = 1.0f;
