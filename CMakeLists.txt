@@ -81,7 +81,7 @@ set(AUDIOCLEAN_SRC "${CMAKE_CURRENT_SOURCE_DIR}/audioclean")
 set(AUDIOCLEAN_CARGO "${CMAKE_BINARY_DIR}/audioclean-cargo")
 if(WIN32)
     set(AUDIOCLEAN_LIB "${AUDIOCLEAN_CARGO}/release/audioclean_core.lib")
-    set(AUDIOCLEAN_SYSLIBS ntdll userenv ws2_32 dbghelp synchronization) # da `cargo rustc -- --print native-static-libs`
+    set(AUDIOCLEAN_SYSLIBS ntdll userenv ws2_32 dbghelp synchronization bcrypt) # da `cargo rustc -- --print native-static-libs`
 else()
     set(AUDIOCLEAN_LIB "${AUDIOCLEAN_CARGO}/release/libaudioclean_core.a")
     set(AUDIOCLEAN_SYSLIBS $<$<PLATFORM_ID:Darwin>:iconv>)
