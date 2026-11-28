@@ -1,0 +1,28 @@
+# Compila Voice Cleaner su macOS e Windows e prova il motore Match Mic.
+name: build
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable  # per il motore di AudioClean Pro (audioclean/)
+      - name: Configura
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Compila
+        run: cmake --build build --config Release --parallel
+      - name: Prova del motore Match Mic
+        shell: bash
+        run: |
+          exe=$(find build -type f \( -name 'matchmic_test' -o -name 'matchmic_test.exe' \) | head -1)
+          "$exe" selfcheck
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-cleaner-${{ matrix.os }}
+          # su Windows: Voice Cleaner.exe (AudioClean Pro è dentro l'exe)
+          path: build/VoiceCleaner_artefacts/Release/
