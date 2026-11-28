@@ -123,7 +123,6 @@ private:
     juce::TextButton addButton { "Aggiungi" }, cancelButton { "Annulla" };
 };
 
-class AudioCleanPanel;
 
 //==============================================================================
 /** Etichetta su cui si può cliccare (usata dalla riga di stato: "In ascolto su ..." apre la scelta del dispositivo). */
@@ -145,7 +144,7 @@ public:
     static constexpr int fullHeight = 1928; // rack con tutte le sezioni aperte; la finestra scorre se lo schermo è più basso
 
     /** Sezioni del rack che si possono ridurre a una barra (pulsante in alto a destra). */
-    enum Section { secDevices, secLevels, secEq, secAudioClean, secDynamics, secOptimized, secChain, numSections };
+    enum Section { secDevices, secLevels, secEq, secRevive, secDynamics, secOptimized, secChain, numSections };
 
     /** Altezza del rack con le sezioni nello stato attuale (aperte o ridotte). */
     int naturalHeight() const;
@@ -276,8 +275,16 @@ private:
     juce::File optWork, optRefFolder, optSavedFolder;
     bool optSaved = false;
 
-    // AudioClean Pro integrato (rumore e riverbero), fra equalizzatore e compressore
-    std::unique_ptr<AudioCleanPanel> audioCleanPanel;
+    // Audio Cleaner: il motore di pulizia installato sul computer (plug-in VST3), acceso/spento e impostazioni nostre
+    juce::Label reviveHeader { {}, juce::String::fromUTF8 ("AUDIO CLEANER  -  rumore e riverbero, per primo sul microfono") }, reviveInfo;
+    juce::TextButton reviveButton, reviveSettingsButton { "Impostazioni" };
+    void openCleanerSettings();
+    juce::File reviveFile; // il plug-in trovato sul disco (vuoto se non installato)
+    bool reviveLoading = false;
+    bool cleanerDefaultsSet = false; // taglio massimo già impostato una volta (settings.xml)
+    int reviveSlot() const;
+    void setReviveOn (bool on);
+    void updateReviveUi();
 
     // Preset di base e compressore
     juce::Label dynHeader { {}, juce::String::fromUTF8 ("PRESET DI BASE  -  equalizzatore, compressore e loudness") }, presetInfo,
@@ -290,7 +297,7 @@ private:
     juce::TextButton listenButton;
     juce::String listenDevice;
 
-    juce::Rectangle<int> restoreArea, devicesArea, metersArea, loudArea, acArea, dynArea, optArea, chainArea;
+    juce::Rectangle<int> restoreArea, devicesArea, metersArea, loudArea, reviveArea, dynArea, optArea, chainArea;
 
     juce::Viewport viewport;
     juce::Component chainContent;

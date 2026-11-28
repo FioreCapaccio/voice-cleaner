@@ -3,7 +3,7 @@
 #include <JuceHeader.h>
 #include "../AudioEngine.h"
 
-/** Fa passare un file (non il microfono) dalla catena di Voice Cleaner: AudioClean Pro, plug-in attivi, equalizzatore a tre bande, compressore,
+/** Fa passare un file (non il microfono) dalla catena di Voice Cleaner: plug-in attivi (Audio Cleaner compreso), equalizzatore a tre bande, compressore,
     volume d'uscita, standard di loudness. Lavora su copie nuove dei plug-in, con lo stato della catena di quel
     momento, così non disturba l'audio dal vivo.
 
@@ -20,7 +20,7 @@ public:
     /** La catena cambia davvero il suono? (Se no, conviene saltarla e restare in mono.) */
     bool changesSound() const;
 
-    /** Riassunto per l'utente, es. "AudioClean Pro, equalizzatore, loudness ACX". */
+    /** Riassunto per l'utente, es. "Audio Cleaner, equalizzatore, loudness ACX". */
     juce::String describe() const { return summary; }
 
     /** Qualsiasi thread. Restituisce mono a 48 kHz, più lungo dell'ingresso se i plug-in hanno una coda (riverbero).
@@ -36,6 +36,7 @@ private:
     {
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         juce::String name;
+        bool cleaner = false;
     };
 
     std::vector<Stage> stages;     // solo i plug-in attivi
@@ -43,8 +44,6 @@ private:
     bool eqOn = false;
     float eqGainDb[3] {};
     bool compOn = false;
-    bool audioCleanOn = false;
-    AcParams audioCleanParams {};
     float compThreshold = -20.0f, compRatio = 2.0f, compMakeup = 0.0f;
     float outputGain = 1.0f;
     int standard = 0;

@@ -200,6 +200,7 @@ void AudioEngine::insertInstance (std::unique_ptr<AudioPluginInstance> instance,
     slot->plugin = std::move (instance);
     slot->description = desc;
     slot->enabled = enabled;
+    slot->cleaner = isCleaner (desc);
 
     {
         const SpinLock::ScopedLockType sl (chainLock);
@@ -260,7 +261,6 @@ void AudioEngine::audioDeviceAboutToStart (AudioIODevice* device)
     limiter.prepare (sampleRate.load());
     eq.prepare (sampleRate.load());
     comp.prepare (sampleRate.load());
-    audioClean.prepare (sampleRate.load());
     autoLeveler.reset();
     lastAgcGain = 1.0f;
     limiterWasActive = false;
@@ -325,23 +325,23 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
     if (inLevel > inPeak.load())
         inPeak.store (inLevel);
 
-    // AudioClean Pro (rumore e riverbero) per primo, sul segnale mono del microfono, prima di plug-in ed effetti
-    if (! bypass.load())
-        audioClean.process (L, n);
-
     FloatVectorOperations::copy (R, L, n);
 
+    // Ordine del segnale: ingresso, Audio Cleaner, equalizzatore, compressore, altri plug-in, uscita e loudness
     if (! bypass.load())
     {
-        const SpinLock::ScopedTryLockType sl (chainLock);
-        if (sl.isLocked())
-            processChain (n);
-    }
-
-    if (! bypass.load())
-    {
-        eq.process (L, R, n); // ultimo ritocco di timbro, dopo i plug-in e prima del livello d'uscita
+        {
+            const SpinLock::ScopedTryLockType sl (chainLock);
+            if (sl.isLocked())
+                processChain (n, true);
+        }
+        eq.process (L, R, n);
         comp.process (L, R, n);
+        {
+            const SpinLock::ScopedTryLockType sl (chainLock);
+            if (sl.isLocked())
+                processChain (n, false);
+        }
     }
 
     const float og = outputGain.load();
@@ -406,11 +406,11 @@ void AudioEngine::audioDeviceIOCallbackWithContext (const float* const* in, int 
     }
 }
 
-void AudioEngine::processChain (int n)
+void AudioEngine::processChain (int n, bool cleaners)
 {
     for (auto& s : slots)
     {
-        if (! s->enabled.load())
+        if (! s->enabled.load() || s->cleaner != cleaners)
             continue;
 
         auto* p = s->plugin.get();
@@ -440,7 +440,6 @@ double AudioEngine::getLatencyMs() const
 
     if (! bypass.load())
     {
-        samples += audioClean.latencySamples();
         for (auto& s : slots)
             if (s->enabled.load())
                 samples += s->plugin->getLatencySamples();
@@ -474,30 +473,6 @@ std::unique_ptr<XmlElement> AudioEngine::createStateXml() const
     xml->setAttribute ("compThreshold", (double) comp.thresholdDb.load());
     xml->setAttribute ("compRatio", (double) comp.ratio.load());
     xml->setAttribute ("compMakeup", (double) comp.makeupDb.load());
-
-    {
-        const auto& p = audioClean.getParams();
-        auto* ac = xml->createNewChildElement ("AudioClean");
-        ac->setAttribute ("enabled", audioClean.enabled.load());
-        ac->setAttribute ("algorithm", (int) p.algorithm);
-        ac->setAttribute ("inputGain", (double) p.inputGainDb);
-        ac->setAttribute ("outputGain", (double) p.outputGainDb);
-        ac->setAttribute ("mix", (double) p.broadbandMix);
-        ac->setAttribute ("eq", (double) p.expertEq);
-        ac->setAttribute ("noise", (double) p.expertNoise);
-        ac->setAttribute ("reverb", (double) p.expertReverb);
-        ac->setAttribute ("hf", (double) p.hfTransparency);
-        ac->setAttribute ("bands", (int) p.activeBands);
-        ac->setAttribute ("linear", p.splitLinear != 0);
-        for (int b = 0; b < 4; ++b)
-        {
-            ac->setAttribute ("bandMix" + String (b + 1), (double) p.bandMix[b]);
-            ac->setAttribute ("bandBypass" + String (b + 1), p.bandBypass[b] != 0);
-            ac->setAttribute ("bandState" + String (b + 1), (int) p.bandState[b]);
-        }
-        for (int c = 0; c < 3; ++c)
-            ac->setAttribute ("cutoff" + String (c + 1), (double) p.cutoff[c]);
-    }
 
     const auto& stds = Loudness::standards();
     const int si = standardIndex.load();
@@ -537,35 +512,6 @@ void AudioEngine::restoreState (const XmlElement& xml, std::function<void()> don
     setCompThresholdDb ((float) xml.getDoubleAttribute ("compThreshold", -20.0));
     setCompRatio ((float) xml.getDoubleAttribute ("compRatio", 2.0));
     setCompMakeupDb ((float) xml.getDoubleAttribute ("compMakeup", 0.0));
-
-    {
-        auto p = AudioCleanFx::defaults();
-        bool on = false;
-        if (auto* ac = xml.getChildByName ("AudioClean"))
-        {
-            on = ac->getBoolAttribute ("enabled", false);
-            p.algorithm = ac->getIntAttribute ("algorithm", p.algorithm);
-            p.inputGainDb = (float) ac->getDoubleAttribute ("inputGain", p.inputGainDb);
-            p.outputGainDb = (float) ac->getDoubleAttribute ("outputGain", p.outputGainDb);
-            p.broadbandMix = (float) ac->getDoubleAttribute ("mix", p.broadbandMix);
-            p.expertEq = (float) ac->getDoubleAttribute ("eq", p.expertEq);
-            p.expertNoise = (float) ac->getDoubleAttribute ("noise", p.expertNoise);
-            p.expertReverb = (float) ac->getDoubleAttribute ("reverb", p.expertReverb);
-            p.hfTransparency = (float) ac->getDoubleAttribute ("hf", p.hfTransparency);
-            p.activeBands = ac->getIntAttribute ("bands", p.activeBands);
-            p.splitLinear = ac->getBoolAttribute ("linear", p.splitLinear != 0) ? 1 : 0;
-            for (int b = 0; b < 4; ++b)
-            {
-                p.bandMix[b] = (float) ac->getDoubleAttribute ("bandMix" + String (b + 1), p.bandMix[b]);
-                p.bandBypass[b] = ac->getBoolAttribute ("bandBypass" + String (b + 1), p.bandBypass[b] != 0) ? 1 : 0;
-                p.bandState[b] = ac->getIntAttribute ("bandState" + String (b + 1), p.bandState[b]);
-            }
-            for (int c = 0; c < 3; ++c)
-                p.cutoff[c] = (float) ac->getDoubleAttribute ("cutoff" + String (c + 1), p.cutoff[c]);
-        }
-        audioClean.setParams (p);
-        audioClean.enabled = on;
-    }
 
     {
         int found = 0;

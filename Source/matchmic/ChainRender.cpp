@@ -19,8 +19,6 @@ void ChainRender::create (AudioEngine& engine, std::function<void (std::unique_p
     result->eqOn = engine.isEqEnabled() && (engine.getEqGainDb (0) != 0.0f || engine.getEqGainDb (1) != 0.0f || engine.getEqGainDb (2) != 0.0f);
     for (int b = 0; b < 3; ++b)
         result->eqGainDb[b] = engine.getEqGainDb (b);
-    result->audioCleanOn = engine.getAudioClean().enabled.load();
-    result->audioCleanParams = engine.getAudioClean().getParams();
     result->compOn = engine.isCompEnabled();
     result->compThreshold = engine.getCompThresholdDb();
     result->compRatio = engine.getCompRatio();
@@ -80,7 +78,8 @@ void ChainRender::create (AudioEngine& engine, std::function<void (std::unique_p
                     if (stateBase64.isNotEmpty() && block.fromBase64Encoding (stateBase64))
                         instance->setStateInformation (block.getData(), (int) block.getSize());
 
-                    self->render->stages.push_back ({ std::move (instance), desc.name });
+                    const bool cleaner = AudioEngine::isCleaner (desc);
+                    self->render->stages.push_back ({ std::move (instance), cleaner ? juce::String ("Audio Cleaner") : desc.name, cleaner });
                     self->next (index + 1);
                 });
         }
@@ -90,8 +89,6 @@ void ChainRender::create (AudioEngine& engine, std::function<void (std::unique_p
             if (error.isEmpty())
             {
                 juce::StringArray parts;
-                if (render->audioCleanOn && ! render->bypassed)
-                    parts.add ("AudioClean Pro");
                 for (auto& s : render->stages)
                     parts.add (s.name);
                 if (render->eqOn && ! render->bypassed)
@@ -120,7 +117,7 @@ void ChainRender::create (AudioEngine& engine, std::function<void (std::unique_p
 //==============================================================================
 bool ChainRender::changesSound() const
 {
-    return ! stages.empty() || ((eqOn || compOn || audioCleanOn) && ! bypassed) || outputGain != 1.0f || standard > 0;
+    return ! stages.empty() || ((eqOn || compOn) && ! bypassed) || outputGain != 1.0f || standard > 0;
 }
 
 ChainRender::~ChainRender() = default;
@@ -129,9 +126,7 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
 {
     juce::ScopedNoDenormals noDenormals;
 
-    // AudioClean Pro per primo, come dal vivo (già allineato: il suo ritardo è tolto)
-    const auto mono = audioCleanOn && ! bypassed ? AudioCleanFx::renderOffline (audioCleanParams, input, MatchMic::sampleRate, cancelled)
-                                                 : input;
+    const auto& mono = input;
     if (mono.empty())
         return {};
 
@@ -150,17 +145,20 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
     audio.clear();
     std::copy (mono.begin(), mono.end(), audio.getWritePointer (0));
     std::copy (mono.begin(), mono.end(), audio.getWritePointer (1));
+    float* L = audio.getWritePointer (0);
+    float* R = audio.getWritePointer (1);
 
+    // Un plug-in su tutto il file, poi si toglie il suo ritardo: così ogni passo resta allineato all'originale.
     juce::MidiBuffer midi;
-    for (int start = 0; start < total; start += blockSize)
+    auto runStage = [&] (Stage& s)
     {
-        if (cancelled())
-            return {};
-        const int n = std::min (blockSize, total - start);
-        for (auto& s : stages)
+        auto* p = s.plugin.get();
+        const int channels = std::max ({ p->getTotalNumInputChannels(), p->getTotalNumOutputChannels(), 1 });
+        for (int start = 0; start < total; start += blockSize)
         {
-            auto* p = s.plugin.get();
-            const int channels = std::max ({ p->getTotalNumInputChannels(), p->getTotalNumOutputChannels(), 1 });
+            if (cancelled())
+                return false;
+            const int n = std::min (blockSize, total - start);
             juce::AudioBuffer<float> block (std::max (channels, 2), n); // oltre i due canali stereo: silenzio, come dal vivo
             block.clear();
             block.copyFrom (0, 0, audio, 0, start, n);
@@ -171,26 +169,27 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
             audio.copyFrom (0, start, block, 0, 0, n);
             audio.copyFrom (1, start, block, p->getTotalNumOutputChannels() == 1 ? 0 : 1, 0, n);
         }
-    }
-
-    // la latenza dei plug-in sposta il suono in avanti: si toglie l'inizio, così il file resta allineato all'originale
-    if (latency > 0)
+        if (const int lat = p->getLatencySamples(); lat > 0 && lat < total)
+            for (auto* ch : { L, R })
+            {
+                std::copy (ch + lat, ch + total, ch);
+                std::fill (ch + total - lat, ch + total, 0.0f);
+            }
+        return true;
+    };
+    // L'uscita è mono (è uno strumento per microfono): si sommano i due canali dei plug-in.
+    auto toMono = [&]
     {
-        juce::AudioBuffer<float> aligned (2, total - latency);
-        for (int c = 0; c < 2; ++c)
-            aligned.copyFrom (c, 0, audio, c, latency, total - latency);
-        audio = std::move (aligned);
-    }
+        for (int i = 0; i < total; ++i)
+            L[i] = 0.5f * (L[i] + R[i]);
+        juce::FloatVectorOperations::copy (R, L, total);
+    };
 
-    const int n = audio.getNumSamples();
-    float* L = audio.getWritePointer (0);
-    float* R = audio.getWritePointer (1);
-
-    // L'uscita è mono (è uno strumento per microfono): si sommano i due canali dei plug-in. Il resto della catena
-    // (equalizzatore, limiter) lavora su due canali uguali e alla fine si tiene il primo.
-    for (int i = 0; i < n; ++i)
-        L[i] = 0.5f * (L[i] + R[i]);
-    juce::FloatVectorOperations::copy (R, L, n);
+    // Stesso ordine dell'app dal vivo: Audio Cleaner, equalizzatore, compressore, altri plug-in
+    for (auto& s : stages)
+        if (s.cleaner && ! runStage (s))
+            return {};
+    toMono();
 
     if (eqOn && ! bypassed)
     {
@@ -198,8 +197,8 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
         eq.prepare (MatchMic::sampleRate);
         for (int b = 0; b < 3; ++b)
             eq.setGainDb (b, eqGainDb[b]);
-        for (int start = 0; start < n; start += blockSize)
-            eq.process (L + start, R + start, std::min (blockSize, n - start));
+        for (int start = 0; start < total; start += blockSize)
+            eq.process (L + start, R + start, std::min (blockSize, total - start));
     }
 
     if (compOn && ! bypassed)
@@ -210,8 +209,19 @@ juce::AudioBuffer<float> ChainRender::render (const std::vector<float>& input, c
         compressor.ratio = compRatio;
         compressor.makeupDb = compMakeup;
         compressor.enabled = true;
-        compressor.process (L, R, n);
+        compressor.process (L, R, total);
     }
+
+    for (auto& s : stages)
+        if (! s.cleaner && ! runStage (s))
+            return {};
+    toMono();
+
+    // via la parte in coda lasciata per i ritardi dei plug-in (già recuperati), resta il file più la coda dei riverberi
+    audio.setSize (2, total - latency, true);
+    L = audio.getWritePointer (0);
+    R = audio.getWritePointer (1);
+    const int n = audio.getNumSamples();
 
     juce::FloatVectorOperations::multiply (L, outputGain, n);
     juce::FloatVectorOperations::multiply (R, outputGain, n);

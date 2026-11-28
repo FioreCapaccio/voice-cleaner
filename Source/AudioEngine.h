@@ -5,7 +5,6 @@
 #include "WaveformPeaks.h"
 #include "ThreeBandEq.h"
 #include "Compressor.h"
-#include "audioclean/AudioCleanFx.h"
 
 //==============================================================================
 /** Scrive il segnale pulito su un file WAV a 24 bit, fuori dal thread audio. */
@@ -154,7 +153,14 @@ public:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
         juce::PluginDescription description;
         std::atomic<bool> enabled { true };
+        bool cleaner = false; // Audio Cleaner: lavora subito dopo l'ingresso, prima di equalizzatore e compressore
     };
+
+    /** Il motore di Audio Cleaner (dxRevive Pro di Accentize, installato a parte). */
+    static bool isCleaner (const juce::PluginDescription& d)
+    {
+        return d.name.containsIgnoreCase ("dxRevive Pro") || d.fileOrIdentifier.containsIgnoreCase ("dxRevivePro");
+    }
 
     AudioEngine();
     ~AudioEngine() override;
@@ -215,10 +221,6 @@ public:
     void setEqGainDb (int band, float db) { eq.setGainDb (band, db); }
     float getEqGainDb (int band) const { return eq.getGainDb (band); }
 
-    //== AudioClean Pro (rumore e riverbero, per primo sul microfono) =========
-    AudioCleanFx& getAudioClean() { return audioClean; }
-    bool isAudioCleanEnabled() const { return audioClean.enabled.load(); }
-
     //== Compressore (dopo l'equalizzatore) ====================================
     void setCompEnabled (bool on) { comp.enabled = on; }
     bool isCompEnabled() const { return comp.enabled.load(); }
@@ -264,7 +266,7 @@ public:
                                            const juce::AudioIODeviceCallbackContext&) override;
 
 private:
-    void processChain (int numSamples);
+    void processChain (int numSamples, bool cleaners);
     void insertInstance (std::unique_ptr<juce::AudioPluginInstance>, const juce::PluginDescription&, bool enabled,
                          const juce::String& stateBase64);
     using XmlList = std::vector<std::unique_ptr<juce::XmlElement>>;
@@ -276,7 +278,6 @@ private:
     PeakCapture peaks;
     ThreeBandEq eq;
     Compressor comp;
-    AudioCleanFx audioClean;
 
     juce::SpinLock chainLock;
     std::vector<std::unique_ptr<Slot>> slots;

@@ -1,8 +1,22 @@
 #include "MainComponent.h"
 #include "VirtualCable.h"
 #include "Presets.h"
-#include "audioclean/AudioCleanPanel.h"
 #include "MatchMicPanel.h"
+
+static File findReviveFile();
+
+// Valori iniziali di Audio Cleaner: taglio massimo di rumore e riverbero (algoritmo più forte, quantità al 100%).
+static void applyCleanerDefaults (AudioPluginInstance& p)
+{
+    for (auto* q : p.getParameters())
+    {
+        const auto n = q->getName (64);
+        if (n == "Algorithm")
+            q->setValueNotifyingHost (0.0f);
+        else if (n == "Mix")
+            q->setValueNotifyingHost (1.0f);
+    }
+}
 
 using namespace juce;
 
@@ -922,7 +936,8 @@ public:
         };
         addAndMakeVisible (power);
 
-        name.setText (String (idx + 1) + "   " + slot->description.name, dontSendNotification);
+        const int first = owner.reviveSlot() == 0 ? 1 : 0; // Audio Cleaner, primo e nascosto
+        name.setText (String (idx + 1 - first) + "   " + slot->description.name, dontSendNotification);
         name.setFont (ui (15.0f, Font::bold));
         name.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (name);
@@ -942,7 +957,7 @@ public:
         up.onClick     = [this] { owner.engine.moveSlot (index, -1); };
         down.onClick   = [this] { owner.engine.moveSlot (index, +1); };
         remove.onClick = [this] { owner.removeSlot (index); };
-        up.setEnabled (idx > 0);
+        up.setEnabled (idx > first);
         down.setEnabled (idx < owner.engine.getNumSlots() - 1);
 
         for (auto* b : { &edit, &up, &down, &remove })
@@ -1350,10 +1365,22 @@ MainComponent::MainComponent()
     setupEq (eqHigh, eqHighCap, 2, String::fromUTF8 ("ALTI  7 kHz"),
              String::fromUTF8 ("Shelf sugli alti: più aria e brillantezza (+) o meno sibilanti e fruscio (-)."));
 
-    //== AudioClean Pro integrato ===============================================
-    audioCleanPanel = std::make_unique<AudioCleanPanel> (engine.getAudioClean());
-    audioCleanPanel->onChange = [this] { saveSession(); };
-    addAndMakeVisible (*audioCleanPanel);
+    //== Audio Cleaner: acceso/spento e impostazioni =======================================
+    reviveHeader.setFont (ui (12.0f, Font::bold));
+    reviveHeader.setColour (Label::textColourId, Palette::muted);
+    addAndMakeVisible (reviveHeader);
+    reviveInfo.setFont (ui (12.0f));
+    reviveInfo.setColour (Label::textColourId, Palette::muted);
+    addAndMakeVisible (reviveInfo);
+    reviveButton.setColour (TextButton::buttonOnColourId, Palette::accent);
+    reviveButton.setColour (TextButton::textColourOnId, Palette::background);
+    reviveButton.setTooltip (String::fromUTF8 ("Accende o spegne Audio Cleaner (rumore e riverbero). Lavora per primo sul microfono."));
+    reviveSettingsButton.setTooltip (String::fromUTF8 ("Algoritmo, quantità e volumi di Audio Cleaner."));
+    reviveSettingsButton.onClick = [this] { openCleanerSettings(); };
+    addAndMakeVisible (reviveSettingsButton);
+    reviveButton.onClick = [this] { setReviveOn (! reviveButton.getToggleState()); };
+    addAndMakeVisible (reviveButton);
+    reviveFile = findReviveFile();
 
     //== Compressore e preset di base ===========================================
     compButton.setClickingTogglesState (true);
@@ -1506,7 +1533,7 @@ MainComponent::MainComponent()
     else
         applyDevices();
 
-    resized(); // tutti i controlli ora esistono (il pannello AudioClean nasce dopo il primo setSize)
+    resized(); // tutti i controlli ora esistono
     startTimerHz (30);
 }
 
@@ -1530,7 +1557,7 @@ int MainComponent::naturalHeight() const
          + h (secDevices, 262) + 10
          + h (secLevels, 164) + 10
          + h (secEq, 232) + 10
-         + h (secAudioClean, 556) + 10
+         + h (secRevive, 62) + 10
          + h (secDynamics, 200) + 10
          + h (secOptimized, 62) + 10
          + h (secChain, 212) + 10 + 80 + 20; // catena, barra inferiore, margine
@@ -1559,10 +1586,10 @@ bool MainComponent::sectionCanToggle (int section) const
     switch (section)
     {
         case secLevels:     return engine.standardIndex.load() > 0;
+        case secRevive:     return reviveSlot() >= 0 || reviveFile.exists();
         case secEq:
-        case secAudioClean:
         case secDynamics:   return true;
-        case secChain:      return engine.getNumSlots() > 0;
+        case secChain:      return engine.getNumSlots() > (reviveSlot() >= 0 ? 1 : 0);
         default:            return false;
     }
 }
@@ -1574,17 +1601,18 @@ void MainComponent::setSectionOn (int section, bool on)
     {
         case secLevels:     engine.autoLevel = on; autoButton.setToggleState (on, dontSendNotification); break;
         case secEq:         engine.setEqEnabled (on); eqButton.setToggleState (on, dontSendNotification); break;
-        case secAudioClean: engine.getAudioClean().enabled = on; if (audioCleanPanel != nullptr) audioCleanPanel->refresh(); break;
+        case secRevive:     setReviveOn (on); return;
         case secDynamics:   engine.setCompEnabled (on); compButton.setToggleState (on, dontSendNotification); break;
         case secChain:
             if (on) // la catena era spenta per il bypass o perché tutti i plug-in erano spenti
             {
                 bool any = false;
                 for (int i = 0; i < engine.getNumSlots(); ++i)
-                    any = any || engine.getSlot (i)->enabled.load();
+                    any = any || (i != reviveSlot() && engine.getSlot (i)->enabled.load());
                 if (! any)
                     for (int i = 0; i < engine.getNumSlots(); ++i)
-                        engine.getSlot (i)->enabled = true;
+                        if (i != reviveSlot()) // Audio Cleaner ha il suo acceso/spento
+                            engine.getSlot (i)->enabled = true;
                 refreshChain();
             }
             engine.bypass = ! on;
@@ -1609,20 +1637,20 @@ void MainComponent::updatePowerButtons()
     }
 }
 
-// Una sezione "accesa" agisce sulla voce: equalizzatore, AudioClean, compressore, loudness automatico, plug-in attivi.
+// Una sezione "accesa" agisce sulla voce: equalizzatore, Audio Cleaner, compressore, loudness automatico, plug-in attivi.
 bool MainComponent::sectionOn (int section) const
 {
     switch (section)
     {
         case secLevels:     return engine.autoLevel.load() && engine.standardIndex.load() > 0;
         case secEq:         return engine.isEqEnabled();
-        case secAudioClean: return engine.isAudioCleanEnabled();
+        case secRevive:     return reviveSlot() >= 0 && engine.getSlot (reviveSlot())->enabled.load() && ! engine.bypass.load();
         case secDynamics:   return engine.isCompEnabled();
         case secChain:
             if (engine.bypass.load())
                 return false;
             for (int i = 0; i < engine.getNumSlots(); ++i)
-                if (engine.getSlot (i)->enabled.load())
+                if (i != reviveSlot() && engine.getSlot (i)->enabled.load())
                     return true;
             return false;
         default:            return false;
@@ -1634,7 +1662,7 @@ void MainComponent::paint (Graphics& g)
     g.fillAll (Palette::background);
 
     static const char* const titles[numSections] { "INGRESSO, USCITA E MONITOR", "LIVELLI DI PICCO E LOUDNESS",
-                                                   "EQUALIZZATORE E FORMA D'ONDA", "AUDIOCLEAN PRO", "PRESET DI BASE E COMPRESSORE",
+                                                   "EQUALIZZATORE E FORMA D'ONDA", "AUDIO CLEANER", "PRESET DI BASE E COMPRESSORE",
                                                    "FILE OTTIMIZZATI", "CATENA PLUG-IN" };
     for (int i = 0; i < numSections; ++i)
     {
@@ -1665,7 +1693,7 @@ void MainComponent::paint (Graphics& g)
         }
     }
 
-    if (engine.getNumSlots() == 0)
+    if (engine.getNumSlots() == (reviveSlot() >= 0 ? 1 : 0))
     {
         g.setColour (Palette::muted);
         g.setFont (ui (14.0f));
@@ -1740,46 +1768,17 @@ void MainComponent::resized()
     }
     r.removeFromTop (10);
 
-    // Livelli + loudness
+    // Sezioni nell'ordine del segnale: ingresso, Audio Cleaner, equalizzatore, compressore, livelli e loudness d'uscita
+    // Audio Cleaner: acceso/spento e impostazioni
+    reviveArea = section (secRevive, 62);
     {
-        // un solo riquadro: livelli di picco a sinistra, loudness a destra
-        auto row = section (secLevels, 164);
-        metersArea = row.removeFromLeft (320);
-        loudArea = row;
-
-        auto m = metersArea.reduced (16, 12);
-        meterHeader.setBounds (m.removeFromTop (16));
-        m.removeFromTop (10);
-        auto a = m.removeFromTop (22);
-        inMeterLabel.setBounds (a.removeFromLeft (40));
-        inMeter.setBounds (a.reduced (0, 3));
-        m.removeFromTop (6);
-        auto b = m.removeFromTop (22);
-        outMeterLabel.setBounds (b.removeFromLeft (40));
-        outMeter.setBounds (b.reduced (0, 3));
-        m.removeFromTop (12);
-        meterHint.setBounds (m);
-
-        auto l = loudArea.reduced (16, 12);
-        loudHeader.setBounds (l.removeFromTop (16).withTrimmedRight (26)); // in alto a destra c'è il pulsante della sezione
-        l.removeFromTop (6);
-        auto row1 = l.removeFromTop (28);
-        resetLoudButton.setBounds (row1.removeFromRight (120));
-        row1.removeFromRight (8);
-        autoButton.setBounds (row1.removeFromRight (110));
-        row1.removeFromRight (8);
-        stdCombo.setBounds (row1);
-        l.removeFromTop (6);
-        stdInfo.setBounds (l.removeFromTop (34));
-        l.removeFromTop (6);
-
-        const int cw = l.getWidth() / 5;
-        for (auto* ro : { &momRead, &shortRead, &intRead, &peakRead, &gainRead })
-        {
-            auto c = l.removeFromLeft (cw);
-            ro->caption.setBounds (c.removeFromTop (14));
-            ro->value.setBounds (c);
-        }
+        auto o = reviveArea.reduced (16, 8);
+        reviveHeader.setBounds (o.removeFromTop (18).withWidth (460));
+        reviveButton.setBounds (reviveArea.getRight() - 84, reviveArea.getY() + 6, 46, 18); // come ON/OFF delle barre
+        o.removeFromTop (6);
+        reviveSettingsButton.setBounds (o.removeFromLeft (120));
+        o.removeFromLeft (12);
+        reviveInfo.setBounds (o);
     }
     r.removeFromTop (10);
 
@@ -1833,12 +1832,6 @@ void MainComponent::resized()
     }
     r.removeFromTop (10);
 
-    // AudioClean Pro: rumore e riverbero, sempre visibile fra equalizzatore e compressore
-    acArea = section (secAudioClean, 556);
-    if (audioCleanPanel != nullptr)
-        audioCleanPanel->setBounds (acArea.reduced (16, 12));
-    r.removeFromTop (10);
-
     // Preset di base (a sinistra) e compressore (a destra)
     dynArea = section (secDynamics, 200);
     {
@@ -1861,6 +1854,49 @@ void MainComponent::resized()
             auto cell = d.removeFromLeft (kw);
             cap->setBounds (cell.removeFromTop (18));
             knob->setBounds (cell);
+        }
+    }
+    r.removeFromTop (10);
+
+    // Livelli + loudness
+    {
+        // un solo riquadro: livelli di picco a sinistra, loudness a destra
+        auto row = section (secLevels, 164);
+        metersArea = row.removeFromLeft (320);
+        loudArea = row;
+
+        auto m = metersArea.reduced (16, 12);
+        meterHeader.setBounds (m.removeFromTop (16));
+        m.removeFromTop (10);
+        auto a = m.removeFromTop (22);
+        inMeterLabel.setBounds (a.removeFromLeft (40));
+        inMeter.setBounds (a.reduced (0, 3));
+        m.removeFromTop (6);
+        auto b = m.removeFromTop (22);
+        outMeterLabel.setBounds (b.removeFromLeft (40));
+        outMeter.setBounds (b.reduced (0, 3));
+        m.removeFromTop (12);
+        meterHint.setBounds (m);
+
+        auto l = loudArea.reduced (16, 12);
+        loudHeader.setBounds (l.removeFromTop (16).withTrimmedRight (26)); // in alto a destra c'è il pulsante della sezione
+        l.removeFromTop (6);
+        auto row1 = l.removeFromTop (28);
+        resetLoudButton.setBounds (row1.removeFromRight (120));
+        row1.removeFromRight (8);
+        autoButton.setBounds (row1.removeFromRight (110));
+        row1.removeFromRight (8);
+        stdCombo.setBounds (row1);
+        l.removeFromTop (6);
+        stdInfo.setBounds (l.removeFromTop (34));
+        l.removeFromTop (6);
+
+        const int cw = l.getWidth() / 5;
+        for (auto* ro : { &momRead, &shortRead, &intRead, &peakRead, &gainRead })
+        {
+            auto c = l.removeFromLeft (cw);
+            ro->caption.setBounds (c.removeFromTop (14));
+            ro->value.setBounds (c);
         }
     }
     r.removeFromTop (10);
@@ -1919,7 +1955,7 @@ void MainComponent::resized()
     {
         auto* b = collapseButtons[i];
         b->setBounds (sectionBox[i].getRight() - 30, sectionBox[i].getY() + 6, 22, 18);
-        b->toFront (false); // sopra ai pannelli della sezione (AudioClean occupa anche quell'angolo)
+        b->toFront (false); // sopra ai pannelli della sezione 
         b->setButtonText (collapsed[i] ? "+" : String::fromUTF8 ("\xe2\x80\x93"));
         b->setTooltip (collapsed[i] ? String::fromUTF8 ("Apri la sezione") : String::fromUTF8 ("Riduci la sezione a una barra"));
         powerButtons[i]->setBounds (sectionBox[i].getRight() - 84, sectionBox[i].getY() + 6, 46, 18);
@@ -2019,8 +2055,6 @@ void MainComponent::syncDynamicsUi()
     autoButton.setToggleState (engine.autoLevel.load(), dontSendNotification);
     updateStandardUi();
 
-    if (audioCleanPanel != nullptr)
-        audioCleanPanel->refresh();
 }
 
 void MainComponent::updateStandardUi()
@@ -2046,8 +2080,18 @@ void MainComponent::refreshChain()
 {
     rows.clear();
     for (int i = 0; i < engine.getNumSlots(); ++i)
-        chainContent.addAndMakeVisible (rows.add (new SlotRow (*this, i)));
+        if (i != reviveSlot()) // Audio Cleaner ha la sua sezione
+            chainContent.addAndMakeVisible (rows.add (new SlotRow (*this, i)));
     layoutChain();
+
+    if (! cleanerDefaultsSet && reviveSlot() >= 0) // la prima volta: taglio massimo
+    {
+        applyCleanerDefaults (*engine.getSlot (reviveSlot())->plugin);
+        cleanerDefaultsSet = true;
+        saveSettings();
+        saveSession();
+    }
+    updateReviveUi();
     repaint();
 }
 
@@ -2116,6 +2160,7 @@ void MainComponent::timerCallback()
     {
         shownOn = on;
         updatePowerButtons();
+        updateReviveUi();
         repaint();
     }
 
@@ -2416,6 +2461,7 @@ void MainComponent::loadSettings()
         if (f != File() && f.isDirectory())
             recFolder = f;
         listenDevice = xml->getStringAttribute ("listenDevice");
+        cleanerDefaultsSet = xml->getBoolAttribute ("cleanerDefaults", false);
         const auto shut = StringArray::fromTokens (xml->getStringAttribute ("collapsed"), ",", {});
         for (int i = 0; i < numSections; ++i)
             collapsed[i] = shut.contains (String (i));
@@ -2428,6 +2474,7 @@ void MainComponent::saveSettings() const
     XmlElement xml ("Settings");
     xml.setAttribute ("recordFolder", recFolder.getFullPathName());
     xml.setAttribute ("listenDevice", listenDevice);
+    xml.setAttribute ("cleanerDefaults", cleanerDefaultsSet);
     StringArray shut;
     for (int i = 0; i < numSections; ++i)
         if (collapsed[i])
@@ -2479,4 +2526,216 @@ void MainComponent::restoreFrom (const File& file)
         }
         safe->setStatus ("Audio attivo: " + safe->engine.getInputName() + String::fromUTF8 ("  →  ") + safe->engine.getOutputName(), Palette::accent);
     });
+}
+
+//== Audio Cleaner (dxRevive Pro di Accentize, installato a parte) ================================================================
+
+// Il motore di Audio Cleaner: il plug-in VST3 dove lo installa Accentize (cartelle VST3 standard di Mac e Windows).
+static File findReviveFile()
+{
+    VST3PluginFormat vst3;
+    const auto folders = vst3.getDefaultLocationsToSearch();
+    for (int i = 0; i < folders.getNumPaths(); ++i)
+        for (auto& f : folders[i].findChildFiles (File::findFilesAndDirectories, false, "*dxRevivePro*.vst3"))
+            return f;
+    return {};
+}
+
+int MainComponent::reviveSlot() const
+{
+    for (int i = 0; i < engine.getNumSlots(); ++i)
+        if (engine.getSlot (i)->cleaner)
+            return i;
+    return -1;
+}
+
+// Acceso: se non è già nella catena lo carica e lo mette per primo. Spento: resta caricato ma escluso.
+void MainComponent::setReviveOn (bool on)
+{
+    if (const int idx = reviveSlot(); idx >= 0)
+    {
+        engine.getSlot (idx)->enabled = on;
+        if (on && engine.bypass.load()) // col BYPASS acceso non si sentirebbe
+        {
+            engine.bypass = false;
+            bypassButton.setToggleState (false, dontSendNotification);
+        }
+        refreshChain();
+        saveSession();
+        return;
+    }
+    if (! on || reviveLoading)
+        return;
+
+    OwnedArray<PluginDescription> found;
+    VST3PluginFormat vst3;
+    if (reviveFile.exists())
+        vst3.findAllTypesForFile (found, reviveFile.getFullPathName());
+    if (found.isEmpty())
+    {
+        setStatus (String::fromUTF8 ("Audio Cleaner non è disponibile su questo computer."), Palette::danger);
+        updateReviveUi();
+        return;
+    }
+
+    reviveLoading = true;
+    updateReviveUi();
+    engine.addPlugin (*found[0], [safe = WeakReference<MainComponent> (this)] (const String& error)
+    {
+        if (safe == nullptr)
+            return;
+        safe->reviveLoading = false;
+        if (error.isNotEmpty())
+            safe->setStatus ("Audio Cleaner: " + error, Palette::danger);
+        else
+        {
+            for (int i = safe->engine.getNumSlots() - 1; i > 0; --i) // dall'ultimo posto al primo
+                safe->engine.moveSlot (i, -1);
+            applyCleanerDefaults (*safe->engine.getSlot (0)->plugin);
+        }
+        safe->updateReviveUi();
+    });
+}
+
+void MainComponent::updateReviveUi()
+{
+    const int idx = reviveSlot();
+    const bool on = sectionOn (secRevive);
+    reviveButton.setToggleState (on, dontSendNotification);
+    reviveButton.setButtonText (reviveLoading ? String::fromUTF8 ("…") : on ? "ON" : "OFF");
+    reviveButton.setEnabled (idx >= 0 || reviveFile.exists());
+    reviveSettingsButton.setEnabled (idx >= 0 && ! reviveLoading);
+
+    String info;
+    if (reviveLoading)
+        info = String::fromUTF8 ("Avvio di Audio Cleaner…");
+    else if (idx >= 0 && on)
+        info = "Acceso, per primo sul microfono. Latenza " + String (engine.getSlot (idx)->plugin->getLatencySamples() * 1000.0 / jmax (1.0, engine.getSampleRate()), 1)
+               + " ms.";
+    else if (idx >= 0)
+        info = engine.bypass.load() && engine.getSlot (idx)->enabled.load() ? "Escluso dal BYPASS." : "Spento.";
+    else if (reviveFile.exists())
+        info = "Spento.";
+    else
+        info = String::fromUTF8 ("Non disponibile su questo computer: manca il motore di pulizia.");
+    reviveInfo.setText (info, dontSendNotification);
+    reviveInfo.setColour (Label::textColourId, on ? Palette::accent : Palette::muted);
+}
+
+// Impostazioni di Audio Cleaner con controlli nostri: i parametri che il plug-in mette a disposizione di chi lo ospita.
+class CleanerSettings : public Component
+{
+public:
+    CleanerSettings (AudioPluginInstance& p, std::function<void()> changed) : onChanged (std::move (changed))
+    {
+        for (auto* q : p.getParameters())
+        {
+            const auto n = q->getName (64);
+            if (n == "Algorithm")        algo = q;
+            else if (n == "Mix")         mix = q;
+            else if (n == "Input Gain")  inGain = q;
+            else if (n == "Output Gain") outGain = q;
+        }
+
+        title.setText (String::fromUTF8 ("AUDIO CLEANER  -  impostazioni"), dontSendNotification);
+        title.setFont (ui (12.0f, Font::bold));
+        title.setColour (Label::textColourId, Palette::muted);
+        addAndMakeVisible (title);
+
+        caption (algoCap, "ALGORITMO");
+        if (algo != nullptr)
+        {
+            static const char* const hints[] { "pulizia più forte", "forte", "forte, più morbida", "conserva il carattere",
+                                               "naturale", "il più naturale", "solo timbro" };
+            const int steps = jmax (2, algo->getNumSteps());
+            for (int i = 0; i < 7; ++i)
+            {
+                const auto t = algo->getText ((float) i / (float) (steps - 1), 64);
+                const auto name = t.containsChar (':') ? t.fromFirstOccurrenceOf (":", false, false).trim() : t;
+                algorithm.addItem (name + String::fromUTF8 ("  –  ") + String::fromUTF8 (hints[i]), i + 1);
+            }
+            algorithm.setSelectedId (roundToInt (algo->getValue() * (float) (steps - 1)) + 1, dontSendNotification);
+            algorithm.onChange = [this, steps]
+            {
+                algo->setValueNotifyingHost ((float) (algorithm.getSelectedId() - 1) / (float) (steps - 1));
+                onChanged();
+            };
+        }
+        algorithm.setEnabled (algo != nullptr);
+        addAndMakeVisible (algorithm);
+
+        auto db = [] (const String& t) { const float v = t.getFloatValue(); return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; };
+        knob (mixKnob, mixCap, String::fromUTF8 ("QUANTITÀ"), mix, [] (const String& t) { return String (roundToInt (t.getFloatValue())) + " %"; });
+        knob (inKnob, inCap, "INGRESSO", inGain, db);
+        knob (outKnob, outCap, "USCITA", outGain, db);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (14, 10);
+        title.setBounds (r.removeFromTop (18));
+        r.removeFromTop (6);
+        auto row = r.removeFromTop (26);
+        algoCap.setBounds (row.removeFromLeft (90));
+        algorithm.setBounds (row);
+        r.removeFromTop (10);
+        const int w = r.getWidth() / 3;
+        for (auto [k, cap] : { std::pair<Slider*, Label*> { &mixKnob, &mixCap }, { &inKnob, &inCap }, { &outKnob, &outCap } })
+        {
+            auto cell = r.removeFromLeft (w);
+            cap->setBounds (cell.removeFromTop (16));
+            k->setBounds (cell);
+        }
+    }
+
+private:
+    void caption (Label& l, const String& text)
+    {
+        l.setText (text, dontSendNotification);
+        l.setFont (ui (11.0f, Font::bold));
+        l.setColour (Label::textColourId, Palette::muted);
+        l.setJustificationType (Justification::centredLeft);
+        addAndMakeVisible (l);
+    }
+
+    void knob (Slider& s, Label& cap, const String& name, AudioProcessorParameter* q, std::function<String (const String&)> format)
+    {
+        caption (cap, name);
+        cap.setJustificationType (Justification::centred);
+        s.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
+        s.setRotaryParameters (MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, true);
+        s.setTextBoxStyle (Slider::TextBoxBelow, true, 80, 20);
+        s.setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
+        s.setColour (Slider::textBoxTextColourId, Palette::text);
+        s.setRange (0.0, 1.0, 0.0);
+        s.setEnabled (q != nullptr);
+        if (q != nullptr)
+        {
+            s.textFromValueFunction = [q, format] (double v) { return format (q->getText ((float) v, 32)); };
+            s.setDoubleClickReturnValue (true, q->getDefaultValue());
+            s.setValue (q->getValue(), dontSendNotification);
+            s.onDragStart = [q] { q->beginChangeGesture(); };
+            s.onValueChange = [q, &s] { q->setValueNotifyingHost ((float) s.getValue()); };
+            s.onDragEnd = [this, q] { q->endChangeGesture(); onChanged(); };
+        }
+        s.updateText();
+        addAndMakeVisible (s);
+    }
+
+    std::function<void()> onChanged;
+    AudioProcessorParameter *algo = nullptr, *mix = nullptr, *inGain = nullptr, *outGain = nullptr;
+    Label title, algoCap, mixCap, inCap, outCap;
+    ComboBox algorithm;
+    Slider mixKnob, inKnob, outKnob;
+};
+
+void MainComponent::openCleanerSettings()
+{
+    const int idx = reviveSlot();
+    if (idx < 0)
+        return;
+    auto panel = std::make_unique<CleanerSettings> (*engine.getSlot (idx)->plugin,
+                                                    [safe = WeakReference<MainComponent> (this)] { if (safe != nullptr) safe->saveSession(); });
+    panel->setSize (480, 200);
+    CallOutBox::launchAsynchronously (std::move (panel), reviveSettingsButton.getScreenBounds(), nullptr);
 }

@@ -74,32 +74,11 @@ target_link_libraries(VoiceCleaner
 
 target_sources(VoiceCleaner PRIVATE Source/ThreeBandEq.h Source/WaveformPeaks.h Source/RecordingPlayer.h)
 
-# AudioClean Pro integrato: il motore Rust (audioclean/, stesso dsp.rs del progetto AudioClean Pro) diventa una
-# libreria statica che l'app chiama direttamente (Source/audioclean/AudioCleanFx.h). Serve cargo (https://rustup.rs).
-find_program(CARGO cargo HINTS "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin" REQUIRED)
-set(AUDIOCLEAN_SRC "${CMAKE_CURRENT_SOURCE_DIR}/audioclean")
-set(AUDIOCLEAN_CARGO "${CMAKE_BINARY_DIR}/audioclean-cargo")
-if(WIN32)
-    set(AUDIOCLEAN_LIB "${AUDIOCLEAN_CARGO}/release/audioclean_core.lib")
-    set(AUDIOCLEAN_SYSLIBS ntdll userenv ws2_32 dbghelp synchronization bcrypt) # da `cargo rustc -- --print native-static-libs`
-else()
-    set(AUDIOCLEAN_LIB "${AUDIOCLEAN_CARGO}/release/libaudioclean_core.a")
-    set(AUDIOCLEAN_SYSLIBS $<$<PLATFORM_ID:Darwin>:iconv>)
-endif()
-add_custom_target(audioclean_core
-    COMMAND "${CARGO}" build --release --lib --manifest-path "${AUDIOCLEAN_SRC}/Cargo.toml" --target-dir "${AUDIOCLEAN_CARGO}"
-    BYPRODUCTS "${AUDIOCLEAN_LIB}"
-    WORKING_DIRECTORY "${AUDIOCLEAN_SRC}"
-    USES_TERMINAL
-    COMMENT "AudioClean Pro (cargo build)")
-add_dependencies(VoiceCleaner audioclean_core)
-target_link_libraries(VoiceCleaner PRIVATE "${AUDIOCLEAN_LIB}" ${AUDIOCLEAN_SYSLIBS})
-
 # Prova da riga di comando del motore Match Mic (stesso codice dell'app)
 juce_add_console_app(matchmic_test PRODUCT_NAME "matchmic_test")
 juce_generate_juce_header(matchmic_test)
 target_sources(matchmic_test PRIVATE tools/matchmic_test.cpp Source/matchmic/MatchMicEngine.cpp)
-target_compile_definitions(matchmic_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_compile_definitions(matchmic_test PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1)
 target_link_libraries(matchmic_test
     PRIVATE juce::juce_audio_utils juce::juce_dsp rnnoise
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

@@ -5,10 +5,8 @@ Un solo progetto, un solo codice per macOS e Windows.
 
 | Cartella | Cosa c'è |
 |---|---|
-| `Source/` | L'app: ingresso microfono → catena plug-in VST3 → equalizzatore → loudness/limiter → uscita virtuale, registrazione, ascolto |
+| `Source/` | L'app: ingresso microfono → Audio Cleaner → equalizzatore → compressore → altri plug-in VST3 → loudness/limiter → uscita virtuale, registrazione, ascolto |
 | `Source/matchmic/` | Motore **Match Mic** (C++ nativo, nessun Python) |
-| `audioclean/` | Motore di **AudioClean Pro** (Rust): il `dsp.rs` del progetto AudioClean Pro con la rete DeepFilterNet3, compilato come libreria statica |
-| `Source/audioclean/` | Collegamento C++ al motore (`AudioCleanFx.h`) e pannello nel rack (`AudioCleanPanel.h`) |
 | `third_party/rnnoise/` | RNNoise (BSD-3), la pulizia dal rumore di Match Mic |
 | `tools/matchmic_test.cpp` | Prova del motore da riga di comando (`selfcheck`, `run`) |
 | `tools/matchmic-py/` | Versione di riferimento in Python (DeepFilterNet su MLX): solo Mac Apple Silicon, qualità di pulizia più alta, non usata dall'app |
@@ -26,8 +24,7 @@ diverse il timbro si avvicina solo in modo ampio (tetto regolabile); il file vie
 
 ## Compilare
 
-Servono CMake ≥ 3.22, un compilatore C++17 e Rust (`cargo`, da https://rustup.rs) per AudioClean Pro.
-JUCE 8.0.9 e le librerie Rust si scaricano da sole al primo giro.
+Servono CMake ≥ 3.22 e un compilatore C++17. JUCE 8.0.9 si scarica da solo al primo giro.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -40,20 +37,15 @@ build/matchmic_test_artefacts/Release/matchmic_test selfcheck   # su Windows: .e
 - **Windows**: Visual Studio 2022 (carico "Sviluppo desktop con C++"). Stessi comandi da "x64 Native Tools Prompt".
   La build Windows si fa su GitHub Actions (`.github/workflows/build.yml`) ad ogni push; non ancora provata su un PC Windows.
 
-## AudioClean Pro
+## Audio Cleaner
 
-Riduzione di rumore e riverbero integrata nell'app, nel pannello fra equalizzatore e compressore: algoritmo
-(Massima … Neurale), spettro della voce, manopole Rumore, Riverbero, EQ Restore, Trasparenza alti, Mix, Ingresso, Uscita,
-e fino a 4 bande con mix, taglio, solo, muto e bypass. Lavora per prima sul microfono (prima di plug-in, equalizzatore e
-compressore) e vale anche per Match Mic. Accesa aggiunge circa 83 ms di latenza (3970 campioni a 48 kHz).
+Rumore e riverbero, subito dopo l'ingresso: **ingresso → Audio Cleaner → equalizzatore → compressore** (poi eventuali altri
+plug-in, volume d'uscita e loudness), nello stesso ordine in cui le sezioni compaiono nella finestra. Pulsante ON/OFF e
+pannello **Impostazioni** dell'app: algoritmo, quantità, ingresso e uscita. Al primo avvio: algoritmo più forte e quantità
+al 100%. Vale anche per Match Mic.
 
-L'algoritmo **Neurale** (predefinito) toglie il rumore con DeepFilterNet3, rete neurale open source (MIT/Apache)
-inclusa nella libreria: niente da scaricare a parte. Gli altri algoritmi sono DSP spettrale classico.
-
-Il motore è `audioclean/src/dsp.rs`, preso dal progetto AudioClean Pro; `audioclean/src/lib.rs` aggiunge le funzioni C
-e un test che le confronta con il motore originale (`cargo test --release` nella cartella `audioclean`).
-Per portare qui una versione nuova del motore si copia il suo `dsp.rs` tenendo la tabella `ALGOS` di questo progetto
-(nomi e descrizioni degli algoritmi), poi `cargo test --release`.
+Il motore è dxRevive Pro di Accentize, da installare e attivare a parte (VST3, licenza Accentize): non è incluso
+nell'app, che lo cerca nella cartella VST3 standard. Senza, la sezione resta spenta.
 
 ## Uscita verso le altre app
 

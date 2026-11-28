@@ -135,6 +135,30 @@ int main (int argc, char** argv)
         return 0;
     }
 
-    std::printf ("uso: matchmic_test selfcheck | run CARTELLA MAX_DB SORGENTE FILE...\n");
+    if (mode == "params" && argc >= 3) // parametri di un plug-in VST3: id, nome, valore, scelte
+    {
+        juce::VST3PluginFormat vst3;
+        juce::OwnedArray<juce::PluginDescription> found;
+        vst3.findAllTypesForFile (found, argv[2]);
+        if (found.isEmpty())
+            return fail ("plug-in non trovato");
+        juce::String error;
+        auto p = vst3.createInstanceFromDescription (*found[0], 48000.0, 512, error);
+        if (p == nullptr)
+            return fail (error.toRawUTF8());
+        for (auto* param : p->getParameters())
+        {
+            auto* h = dynamic_cast<juce::HostedAudioProcessorParameter*> (param);
+            std::printf ("%d\t%s\t%s\t%s\tsteps=%d", param->getParameterIndex(), h != nullptr ? h->getParameterID().toRawUTF8() : "",
+                         param->getName (64).toRawUTF8(), param->getCurrentValueAsText().toRawUTF8(), param->getNumSteps());
+            if (param->isDiscrete() && param->getNumSteps() <= 32)
+                for (int s = 0; s < param->getNumSteps(); ++s)
+                    std::printf (" | %s", param->getText ((float) s / (float) juce::jmax (1, param->getNumSteps() - 1), 64).toRawUTF8());
+            std::printf ("\n");
+        }
+        return 0;
+    }
+
+    std::printf ("uso: matchmic_test selfcheck | run CARTELLA MAX_DB SORGENTE FILE... | params PLUGIN.vst3\n");
     return 2;
 }
