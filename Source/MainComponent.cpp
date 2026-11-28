@@ -2886,7 +2886,7 @@ void EqGraph::paint (Graphics& g)
     // voce: entra a barre grigie, esce come linea verde (entrata + equalizzatore)
     if (signal)
     {
-        constexpr int bands = 96;
+        static constexpr int bands = 96; // static: MSVC non la vede dentro le lambda
         const double sr = jmax (1.0, engine.getSampleRate());
         const float norm = 20.0f * std::log10 ((float) size / 4.0f); // seno a fondo scala = 0 dB
         const float bw = r.getWidth() / bands;
