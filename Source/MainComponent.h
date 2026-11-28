@@ -283,6 +283,7 @@ private:
     // Equalizzatore a tre bande (dopo la catena plug-in): una manopola graduata per banda
     juce::TextButton eqButton { "EQUALIZZATORE" };
     juce::Label eqHint, eqBandLabels[Equalizer::numBands];
+    juce::ComboBox eqVoiceCombo; // preset voce maschile / femminile
     void updateEqLabels();
 
     // Forma d'onda della registrazione (in corso, appena fatta, o di un file aperto)

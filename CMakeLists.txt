@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(VoiceCleaner VERSION 1.0.0 LANGUAGES C CXX)
+project(VoiceCleaner VERSION 1.1.0 LANGUAGES C CXX) # versione dell'app: si alza a ogni consegna
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,10 +30,11 @@ set_target_properties(rnnoise PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 juce_add_gui_app(VoiceCleaner
     PRODUCT_NAME "Voice Cleaner"
-    VERSION 1.0.0
-    BUNDLE_VERSION 1.0.0
+    VERSION ${PROJECT_VERSION}
+    BUNDLE_VERSION ${PROJECT_VERSION}
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon.png"
     COMPANY_NAME "Arotron"
+    COMPANY_COPYRIGHT "© 2026 Fioravante Capaccio"
     BUNDLE_ID "com.arotron.voicecleaner"
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Voice Cleaner usa il microfono per pulire la voce in tempo reale.")

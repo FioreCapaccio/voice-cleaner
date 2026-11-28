@@ -65,3 +65,24 @@ inline int standardIndexByName (const juce::String& name)
             return (int) i;
     return 0; // nessuno
 }
+
+//==============================================================================
+/** Preset dell'equalizzatore per tipo di voce: frequenza e volume delle cinque bande (vedi Equalizer::info).
+    Bassi e corpo ripuliti, presenza in avanti, sibilanti un po' giù, aria sopra; la voce femminile ha tutto più in alto. */
+struct EqPreset
+{
+    const char* name;
+    float hz[5];
+    float db[5];
+};
+
+inline const std::vector<EqPreset>& eqPresets()
+{
+    static const std::vector<EqPreset> list =
+    {
+        { "Voce maschile",  { 100.0f, 250.0f, 3000.0f, 6000.0f, 10000.0f }, { -2.0f, -2.5f, 2.5f, -1.5f, 2.0f } },
+        { "Voce femminile", { 160.0f, 400.0f, 3500.0f, 7500.0f, 12000.0f }, { -3.0f, -1.5f, 1.5f, -2.5f, 2.5f } },
+        { "Piatto (tutto a 0 dB)", { 150.0f, 400.0f, 2000.0f, 4500.0f, 7000.0f }, { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f } },
+    };
+    return list;
+}

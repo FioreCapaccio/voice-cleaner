@@ -636,6 +636,7 @@ void MainComponent::applyFactoryPreset (int index)
 
     engine.setEqEnabled (true);
     engine.resetEqFreqs();
+    eqVoiceCombo.setSelectedId (0, dontSendNotification);
     for (int b = 0; b < Equalizer::numBands; ++b)
         engine.setEqGainDb (b, b % 2 == 0 ? p.eq[b / 2] : 0.0f); // il preset regola bassi, presenza e aria
     engine.setCompEnabled (p.compressor);
@@ -1357,7 +1358,30 @@ MainComponent::MainComponent()
         eqBandLabels[b].setColour (Label::textColourId, EqGraph::bandColour (b));
         addAndMakeVisible (eqBandLabels[b]);
     }
-    eqGraph.onEdit = [this] { updateEqLabels(); };
+    eqVoiceCombo.setTextWhenNothingSelected (String::fromUTF8 ("Preset voce…"));
+    eqVoiceCombo.setTooltip (String::fromUTF8 ("Punto di partenza per l'equalizzatore: voce maschile o femminile. Poi si ritocca trascinando i punti."));
+    for (int i = 0; i < (int) eqPresets().size(); ++i)
+        eqVoiceCombo.addItem (String::fromUTF8 (eqPresets()[(size_t) i].name), i + 1);
+    eqVoiceCombo.onChange = [this]
+    {
+        const int i = eqVoiceCombo.getSelectedId() - 1;
+        if (! isPositiveAndBelow (i, (int) eqPresets().size()))
+            return;
+        const auto& p = eqPresets()[(size_t) i];
+        for (int b = 0; b < Equalizer::numBands; ++b)
+        {
+            engine.setEqFreqHz (b, p.hz[b]);
+            engine.setEqGainDb (b, p.db[b]);
+        }
+        engine.setEqEnabled (true);
+        eqButton.setToggleState (true, dontSendNotification);
+        updateEqLabels();
+        eqGraph.repaint();
+        saveSession();
+        setStatus (String::fromUTF8 ("Equalizzatore: ") + String::fromUTF8 (p.name) + ".", Palette::accent);
+    };
+    addAndMakeVisible (eqVoiceCombo);
+    eqGraph.onEdit = [this] { eqVoiceCombo.setSelectedId (0, dontSendNotification); updateEqLabels(); };
     eqGraph.onEditEnd = [this] { updateEqLabels(); saveSession(); };
     updateEqLabels();
 
@@ -1657,6 +1681,10 @@ void MainComponent::paint (Graphics& g)
 {
     g.fillAll (Palette::background);
 
+    g.setColour (Palette::muted.withAlpha (0.7f));
+    g.setFont (ui (11.0f));
+    g.drawText (String::fromUTF8 ("© 2026 Fioravante Capaccio"), getLocalBounds().removeFromBottom (20), Justification::centred);
+
     static const char* const titles[numSections] { "INGRESSO, USCITA E MONITOR", "LIVELLI DI PICCO E LOUDNESS",
                                                    "EQUALIZZATORE E FORMA D'ONDA", "AUDIO CLEANER", "PRESET DI BASE E COMPRESSORE",
                                                    "FILE OTTIMIZZATI", "CATENA PLUG-IN" };
@@ -1831,7 +1859,12 @@ void MainComponent::resized()
 
         auto eqCol = d.removeFromLeft (390);
         d.removeFromLeft (gap);
-        eqButton.setBounds (eqCol.removeFromTop (28).removeFromLeft (150));
+        {
+            auto row = eqCol.removeFromTop (28);
+            eqButton.setBounds (row.removeFromLeft (150));
+            row.removeFromLeft (10);
+            eqVoiceCombo.setBounds (row.removeFromLeft (200));
+        }
         eqCol.removeFromTop (6);
         eqHint.setBounds (eqCol.removeFromTop (34));
         eqCol.removeFromTop (4);
